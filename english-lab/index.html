@@ -36,7 +36,7 @@
 </style></head><body><main><div style="font-size:12px;letter-spacing:.14em;font-weight:850;color:#5d718f">ENGLISH LAB · LISTENING</div><h1>真人英语 · 随机测评</h1><p class="sub">真人原声听辨、听写，以及陌生词拼读和已学字母音复习。每轮从26个真人原声基础词中轮换抽取，并避开上一轮；旧版固定10题仍保留供对照。</p><div id="savedResult" style="display:none"></div>
 <div class="tabs" aria-label="学习模式"><button id="adTab" type="button" class="active">随机综合测评</button><button id="oldTab" type="button">旧版固定10题</button></div>
 <section class="card" id="adaptive">
-<div class="adaptive-head"><strong>随机综合测评 · 针对性纠错版</strong><span class="tiny">基础16题 + 最多3道针对性复测</span></div>
+<div class="adaptive-head"><strong>随机综合测评 · 针对性纠错版</strong><span class="tiny">基础16题 + 最多3道当轮复测 + 最多2道跨轮复习</span></div>
 <p class="muted" style="font-size:13px;line-height:1.75">基础题：5题真人听词、3题听写、5题陌生词拼读、3题已学字母。听辨/听写答错时，系统会分析可能混淆的声音，最多额外插入3道未见词复测。原始成绩和复测成绩分别记录；发音对照不自动判分。</p>
 <div id="adIntro"><div class="sound-box"><strong>怎样才算真正掌握？</strong><br>听辨和听写自动判分；先自己读，再打开提示听真人示范，可用麦克风录音回放自己对照。听到范例不等于系统验证发音正确；只有听词和听写自动计分。</div><button class="rand-btn" id="adStart" style="width:100%">开始一轮随机测试</button></div>
 <div id="adQuestion"><div class="tiny" id="adCount"></div><div class="meter"><div id="adProgress"></div></div><div class="question-tags" id="adMode"></div><h2 id="adPrompt" style="font-size:19px;margin-bottom:12px"></h2><div id="adContent"></div><audio id="adAudio" controls playsinline preload="none"></audio><div id="adMessage" role="status"></div><div id="adDecision" class="sound-box" style="display:none" role="status"></div><div id="adExplain"></div><button id="adNext" type="button" class="rand-btn" disabled style="width:100%;margin-top:12px">下一题</button></div>
@@ -257,7 +257,7 @@ function start(){
  const audioWords=aud.map(q=>q.answer);
  const seen=shuffle(chooseDecode(audioWords,5).map(w=>({kind:'decode',key:w,model:w})));
  const check=shuffle(pickLeast(learned,3,LETTERS).map(w=>({kind:'letter',key:w,model:letterExamples[w]})));
- tasks=[...heard,...spelled,...seen,...check];answers=[];idx=0;answered=false;transferCount=0;last=null;
+ const base=[...heard,...spelled,...seen,...check];const adaptive=nextFocusTasks(base);tasks=[...base,...adaptive];answers=[];idx=0;answered=false;transferCount=0;last=null;
  $('adIntro').style.display='none';$('adResult').style.display='none';$('adQuestion').style.display='block';draw();
 }
 function audioBlock(q){
@@ -269,7 +269,7 @@ function audioBlock(q){
 function draw(){
  resetRecording();refHeard=false;answered=false;listens=0;let q=tasks[idx],content=$('adContent');content.replaceChildren();$('adExplain').replaceChildren();$('adMessage').textContent='';$('adDecision').textContent='';$('adDecision').style.display='none';$('adNext').disabled=true;
  $('adNext').textContent=idx===tasks.length-1?'查看本轮报告':'下一题';
- $('adCount').textContent='第 '+(idx+1)+' / '+tasks.length+' 题'+(q.transfer?' · 新词针对性复测':'');$('adProgress').style.width=Math.round(idx/tasks.length*100)+'%';$('adMode').textContent=taskTypes[q.kind];
+ $('adCount').textContent='第 '+(idx+1)+' / '+tasks.length+' 题'+(q.transfer?' · 新词针对性复测':'');$('adProgress').style.width=Math.round(idx/tasks.length*100)+'%';$('adMode').textContent=q.crossRound?'跨轮新词复习 · '+focusLabels[q.focus]+'（'+q.focusConfidence+'）':taskTypes[q.kind];
  const player=$('adAudio');player.pause();player.removeAttribute('src');player.load();player.style.display='none';
  if(q.kind==='listen'){
   $('adPrompt').textContent=q.transfer?'新词复测：再听一个同类声音，判断你是否真的能区分。':'听到的是哪个单词？';content.append(audioBlock(q));
@@ -277,7 +277,7 @@ function draw(){
  }else if(q.kind==='spell'){
   $('adPrompt').textContent='不看选项，听后输入英文单词。';content.append(audioBlock(q));
   let input=document.createElement('input');input.type='text';input.className='typed';input.autocapitalize='off';input.autocomplete='off';input.spellcheck=false;input.placeholder='在这里拼写听到的单词';input.setAttribute('aria-label','拼写听到的单词');
-  let btn=document.createElement('button');btn.type='button';btn.className='rand-btn';btn.textContent='提交拼写';btn.onclick=()=>{let val=input.value.trim().toLowerCase();if(val)commit({chosen:val,ok:val===q.key})};input.addEventListener('keydown',e=>{if(e.key==='Enter')btn.click()});content.append(input,btn);
+  let btn=document.createElement('button');btn.type='button';btn.className='rand-btn';btn.textContent='提交拼写';btn.onclick=()=>{let raw=input.value.toLowerCase(),val=raw.replace(/\s+/g,'');if(val)commit({chosen:raw.trim().replace(/\s+/g,' '),normalized:val,ok:val===q.key})};input.addEventListener('keydown',e=>{if(e.key==='Enter')btn.click()});content.append(input,btn);
  }else if(q.kind==='decode'){
   $('adPrompt').textContent='看着这个新单词先自己读；之后打开提示，听真人标准发音。';
   let word=document.createElement('div');word.className='sound-text';word.textContent=q.key;content.append(word);
@@ -329,7 +329,7 @@ $('adAudio').addEventListener('play',()=>listens++);
 $('adAudio').addEventListener('error',()=>{$('adMessage').textContent='音频加载失败。试试原始来源，或标记故障跳过。'});
 // A bounded, inspectable teaching policy. This is NOT an LLM or a pronunciation scoring API.
 // AI integration would need a private backend and schema validation: never expose a key in GitHub Pages.
-const TRANSFER_LIMIT=3;
+const TRANSFER_LIMIT=3, EVIDENCE='english-lab-phonics-evidence-v1';
 const focusWords={
   'e-i':['pen','bed','red','net','pin','sit','kid','hit','tip','pig','big'],
   'a-e':['man','mad','sad','cat','map','hat','pan','bag','mat','bed','pen','red','net'],
@@ -338,12 +338,15 @@ const focusWords={
   'other':[]
 };
 const focusLabels={
- 'e-i':'短元音 /ɛ/ 和 /ɪ/ 的听辨',
- 'a-e':'短元音 /æ/ 和 /ɛ/ 的听辨',
- 'd-t':'词尾 /d/ 和 /t/ 的听辨',
- 'p-b':'辅音 /p/ 和 /b/ 的听辨',
+ 'e-i':'短元音 /ɛ/ 与 /ɪ/（E/I）',
+ 'a-e':'短元音 /æ/ 与 /ɛ/（A/E）',
+ 'd-t':'词尾 /d/ 与 /t/（D/T）',
+ 'p-b':'辅音 /p/ 与 /b/（P/B）',
  'other':'整词听辨或拼写（需要更多证据）'
 };
+function loadEvidence(){const raw=safeRead(EVIDENCE,{});return raw&&typeof raw==='object'?raw:{}}
+function recordEvidence(q,chosen,ok,focus){if(!focus||focus==='other'||ok===null)return;const all=loadEvidence(),skill=q.kind==='listen'?'listen':'spell';all[focus]=all[focus]||{};all[focus][skill]=all[focus][skill]||{wrong:0,right:0,words:[]};const row=all[focus][skill];if(ok){row.right++;row.rightWords=Array.from(new Set([...(row.rightWords||[]),q.key])).slice(-20)}else{row.wrong++;row.wrongWords=Array.from(new Set([...(row.wrongWords||[]),q.key])).slice(-20)}row.words=Array.from(new Set([...(row.words||[]),q.key])).slice(-20);row.updated=new Date().toISOString();safeSave(EVIDENCE,all)}
+function nextFocusTasks(existing){const evidence=loadEvidence(),used=new Set(existing.map(t=>t.key)),recent=safeRead(KEY,[]).flatMap(s=>(s.results||[]).map(a=>a.correct));let out=[];const priorities=[];Object.keys(evidence).forEach(f=>Object.keys(evidence[f]||{}).forEach(skill=>{const e=evidence[f][skill];if(e&&((e.wrong>=2&&new Set(e.wrongWords||[]).size>=2)||(e.wrong>=1&&new Set(e.rightWords||[]).size<2)))priorities.push({focus:f,skill,confidence:e.wrong>=2&&new Set(e.wrongWords||[]).size>=2?'已复现 · 两个不同新词':'待验证 · 单次错误仅作线索',weight:e.wrong-(e.right||0)*0.5})}));priorities.sort((a,b)=>b.weight-a.weight);for(const p of priorities){if(out.length>=2)break;const pool=(focusWords[p.focus]||[]).filter(w=>!used.has(w)&&!recent.includes(w)).map(w=>AUDIO_POOL.find(x=>x.answer===w)).filter(Boolean);if(!pool.length)continue;const q=shuffle(pool)[0],kind=p.skill==='spell'?'spell':'listen';out.push({kind,key:q.answer,src:q.src,original:q.original,opts:kind==='listen'?answerOptions(q):undefined,tip:q.tip,transfer:true,crossRound:true,focus:p.focus,focusConfidence:p.confidence,skill:p.skill});used.add(q.answer)}return out}
 function classifyConfusion(correct,chosen){
  if(typeof correct!=='string'||typeof chosen!=='string'||correct.length!==chosen.length)return 'other';
  const diffs=[];for(let k=0;k<correct.length;k++)if(correct[k]!==chosen[k])diffs.push([correct[k],chosen[k],k]);
@@ -378,8 +381,8 @@ function commit(p){
  if(answered)return;
  answered=true;
  const q=tasks[idx];
- const rec={n:idx+1,kind:q.kind,correct:q.key,chosen:p.chosen,ok:p.ok,self:p.self||null,listens,tip:q.tip||'',transfer:!!q.transfer,focus:q.focus||null,parent:q.parent||null};
- answers.push(rec);
+ const focus=q.focus||classifyConfusion(q.key,p.normalized||p.chosen);const rec={n:idx+1,kind:q.kind,correct:q.key,chosen:p.chosen,ok:p.ok,self:p.self||null,listens,tip:q.tip||'',transfer:!!q.transfer,focus:focus==='other'?null:focus,focusConfidence:q.focusConfidence||null,parent:q.parent||null,skill:q.kind==='listen'?'listen':q.kind==='spell'?'spell':null};
+ answers.push(rec);if(q.kind==='listen'||q.kind==='spell')recordEvidence(q,p.normalized||p.chosen,p.ok,focus);
  $('adNext').disabled=false;
  if(q.kind==='listen'||q.kind==='spell'){
   if(p.ok===null){$('adMessage').textContent='已标记音频故障，本题不计分。'}
@@ -408,8 +411,8 @@ function compute(s){
  let spoken=s.results.filter(a=>a.kind==='decode'),letters=s.results.filter(a=>a.kind==='letter');
  return {right,total:valid.length,skipped:base.length-valid.length,spoken,letters,transfers,transferRight,transferTotal:transferValid.length};
 }
-function format(s){let z=compute(s);return ['English Lab 随机综合测评','完成时间：'+new Date(s.at).toLocaleString('zh-CN',{timeZone:'Asia/Singapore'}),'基础听力+听写：'+z.right+'/'+z.total+(z.skipped?'（'+z.skipped+'题音频故障跳过）':''),'拼读已听真人音对照（非判分）：'+z.spoken.filter(x=>x.self==='compared').length+'/'+z.spoken.length,'字母音已听例词对照（非判分）：'+z.letters.filter(x=>x.self==='compared').length+'/'+z.letters.length,'针对性新词复测：'+z.transferRight+'/'+z.transferTotal+'（与基础分开计算，最多3题）','逐题记录：',...s.results.map(x=>x.n+'. ['+(x.transfer?'针对性新词复测':taskTypes[x.kind])+'] 正确/目标 '+x.correct+'；我的回答 '+x.chosen+'；'+(x.ok===null?'练习记录或跳过':x.ok?'正确':'错误')+(x.focus?'；错误线索/目标：'+focusLabels[x.focus]:'')+(x.parent?'；上一题：'+x.parent:'')),'备注：听词和听写自动判分。口语仅记录是否听真人音并对照，不等于系统识别了用户发音。已核验多条真人原声文件页；新词参照音频需要联网。'].join('\n')}
-function render(s){let z=compute(s);$('adScore').textContent='基础听力/听写：'+z.right+' / '+z.total+'；新词复测：'+z.transferRight+' / '+z.transferTotal;$('adSummary').textContent='本轮 '+s.results.length+' 题（原定16题，最多增加3题）。针对性新词复测与基础分数分开计算。陌生词真人音对照（非发音评分）'+z.spoken.filter(x=>x.self==='compared').length+'/'+z.spoken.length+'；字母音真人例词对照'+z.letters.filter(x=>x.self==='compared').length+'/'+z.letters.length+'。只把听词选择和听写计入自动评分；参考发音对照不计分。';
+function format(s){let z=compute(s);return ['English Lab 随机综合测评','完成时间：'+new Date(s.at).toLocaleString('zh-CN',{timeZone:'Asia/Singapore'}),'基础听力+听写：'+z.right+'/'+z.total+(z.skipped?'（'+z.skipped+'题音频故障跳过）':''),'拼读已听真人音对照（非判分）：'+z.spoken.filter(x=>x.self==='compared').length+'/'+z.spoken.length,'字母音已听例词对照（非判分）：'+z.letters.filter(x=>x.self==='compared').length+'/'+z.letters.length,'针对性新词复测：'+z.transferRight+'/'+z.transferTotal+'（与基础分开计算：当轮最多3题，跨轮最多2题）','逐题记录：',...s.results.map(x=>x.n+'. ['+(x.transfer?'针对性新词复测':taskTypes[x.kind])+'] 正确/目标 '+x.correct+'；我的回答 '+x.chosen+'；'+(x.ok===null?'练习记录或跳过':x.ok?'正确':'错误')+(x.focus?'；混淆线索：'+focusLabels[x.focus]+' · '+(x.skill==='listen'?'听词选择':'听写答案（需继续区分听辨与拼写）')+(x.focusConfidence?' · '+x.focusConfidence:''):'')+(x.parent?'；上一题：'+x.parent:'')),'备注：听词和听写自动判分。口语仅记录是否听真人音并对照，不等于系统识别了用户发音。已核验多条真人原声文件页；新词参照音频需要联网。'].join('\n')}
+function render(s){let z=compute(s);$('adScore').textContent='基础听力/听写：'+z.right+' / '+z.total+'；新词复测：'+z.transferRight+' / '+z.transferTotal;$('adSummary').textContent='本轮 '+s.results.length+' 题（基础16题，当轮最多加3题、跨轮最多加2题）。针对性新词复测与基础分数分开计算。陌生词真人音对照（非发音评分）'+z.spoken.filter(x=>x.self==='compared').length+'/'+z.spoken.length+'；字母音真人例词对照'+z.letters.filter(x=>x.self==='compared').length+'/'+z.letters.length+'。只把听词选择和听写计入自动评分；参考发音对照不计分。';
  let target=$('adDetails');target.replaceChildren();s.results.forEach(x=>{let item=document.createElement('div');item.className='report-item';let heading=document.createElement('strong');heading.textContent=x.n+'. '+(x.transfer?'针对性新词复测':taskTypes[x.kind])+' · '+x.correct+(x.focus?' · '+focusLabels[x.focus]:'');let para=document.createElement('div');para.className=x.ok===false?'failure':x.ok===true?'success':'self';para.textContent='你的回答：'+x.chosen+'（'+(x.ok===null?'练习记录或跳过':x.ok?'正确':'错误')+'）';item.append(heading,para);target.append(item)})}
 function history(){let s=safeRead(KEY,[]),target=$('adHistory');target.replaceChildren();if(!Array.isArray(s)||!s.length){target.textContent='还没有随机测评记录';return}s.slice(0,20).forEach((v,n)=>{let d=document.createElement('details'),sum=document.createElement('summary'),p=document.createElement('pre'),z=compute(v);sum.textContent=new Date(v.at).toLocaleString('zh-CN',{timeZone:'Asia/Singapore'})+' · 客观 '+z.right+'/'+z.total;p.textContent=format(v);d.append(sum,p);target.append(d)})}
 function finish(){let session={at:new Date().toISOString(),version:4,engine:'bounded-rule-policy',results:answers.slice()},old=safeRead(KEY,[]);last=session;safeSave(KEY,[session,...(Array.isArray(old)?old:[])].slice(0,20));updateCounts();$('adQuestion').style.display='none';$('adResult').style.display='block';render(session);history()}

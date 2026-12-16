@@ -582,7 +582,7 @@ function voices(x){
   const status=add('div','','tiny',box);status.setAttribute('role','status');
   button('▶ 真人原速',()=>play(x.w,status),row,'');
   row.style.flexWrap='wrap';
-  for(const rate of [0.75,0.5]){
+  for(const rate of [0.75,0.65]){
    button('▶ 慢速 '+rate+'×',()=>play(x.w,status,null,rate),row,'');
   }
  }
@@ -639,7 +639,7 @@ function teach(x){
  if(!human[x.w]){
   button('▶ 完整发音',()=>play(p,note),row,'rand-btn');
   button('▶ 慢速发音',()=>play(x.w+'slow',note),row);
-  button('▶ 慢速 0.5×',()=>play(p,note,null,0.5),row);
+  button('▶ 慢速 0.65×',()=>play(p,note,null,0.65),row);
  }else row.remove();
  const box=add('div','','sound-box');
  add('strong',n===1?'整体听，再听一遍': '从短到长，听完整词','',box);

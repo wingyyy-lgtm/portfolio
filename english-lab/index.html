@@ -69,20 +69,40 @@
 #pickGrid input{width:18px;height:18px;flex:none;margin:0}
 #quiz:not(:disabled){background:#165bea;color:white}
 #starter{margin:10px 0}
+#cloudBox{color:#184683;font-size:14px;margin:10px 0}
+#cloudBox summary{font-weight:650}
+#cloudBox input.typed{width:100%;margin:5px 0;font-size:16px}
+#cloudStatus,#signedEmail{overflow-wrap:anywhere}
 </style></head><body><main><div style="font-size:12px;letter-spacing:.14em;font-weight:850;color:#5d718f">ENGLISH LAB · LISTENING</div><h1>Hi</h1><p class="sub">先听、再看、跟着拼。一次学一个词就好。</p>
 <section class="card" id="course">
 <div class="adaptive-head"><strong>第一课 · 身体部位与日常用语</strong><span class="tiny" id="wordCount">课内 25 项</span></div>
 <p class="tiny" id="stats"></p>
 <div class="tiny" id="timer"></div>
+<details id="cloudBox"><summary id="cloudTitle">手机和电脑同步 · 登录</summary>
+<div id="loginPanel">
+<p class="tiny">第一次请注册并验证邮箱。两台设备用同一账号登录。同步本课词库、学习进度、答题记录和练习时间，不上传录音。</p>
+<form id="loginForm">
+<input type="email" id="account" aria-label="同步邮箱" autocomplete="email" placeholder="邮箱" required class="typed">
+<input type="password" id="secret" aria-label="同步密码" autocomplete="current-password" placeholder="密码（至少 8 位）" required minlength="8" class="typed">
+<label class="tiny"><input id="bring" type="checkbox"> 首次登录时合并此浏览器的本地进度</label>
+<div class="row-controls"><button class="rand-btn" type="submit">登录同步</button><button class="rand-btn secondary" value="register" type="submit">注册账号</button></div>
+</form></div>
+<div id="signedPanel" hidden>
+<p class="tiny" id="signedEmail"></p>
+<div class="row-controls"><button class="rand-btn" id="syncNow">立即同步</button><button class="rand-btn secondary" id="logout">退出账号</button></div>
+<p class="tiny">换设备前请确认已同步。离线进度缓存在本机，联网后重试。退出后回到原本地记录。</p>
+</div>
+</details>
+<div id="cloudStatus" role="status" class="tiny"></div>
 <details id="imports"><summary>导入 ChatGPT 语音学习记录</summary>
-<p class="tiny">选择记录文件，或按模板粘贴文字。仅在本浏览器保存。导入的词会加入已学，成绩按原始汇总保存，发音保持未验证。</p>
+<p class="tiny">选择记录文件，或按模板粘贴文字。登录后会同步到本人账号。导入的词会加入已学，成绩按原始汇总保存，发音保持未验证。</p>
 <input type="file" id="file" accept=".txt,text/plain" aria-label="选择学习记录">
 <textarea class="typed" id="entry" rows="8" maxlength="4000" aria-label="语音学习记录" placeholder="日期：年-月-日&#10;已学：用英文逗号分隔&#10;词义：正确数/总题数"></textarea>
 <div class="row-controls"><button class="rand-btn secondary" id="sample">填写模板</button><button class="rand-btn" id="importBtn">确认导入</button></div>
 <button id="importStart" class="rand-btn wide">确认导入并开始测验</button>
 <p id="importInfo" role="status" class="tiny"></p></details>
 <details id="batch"><summary>＋ 批量添加预习词或已学词</summary>
-<p class="tiny">课内词用逗号分隔。课外词每行写英文和中文，如 apple 苹果。只保存到当前浏览器，已有词会保留。</p>
+<p class="tiny">课内词用逗号分隔。课外词每行写英文和中文，如 apple 苹果。已有词会保留，登录后同步。</p>
 <textarea class="typed" rows="3" id="newWords" aria-label="批量单词" maxlength="2500" placeholder="body, face, mouth&#10;apple 苹果"></textarea>
 <div class="row-controls"><button id="addPreview" class="rand-btn secondary">加入预习</button><button id="addKnown" class="rand-btn">已学过，加入测验</button></div>
 <div id="batchInfo" class="tiny" role="status"></div></details>
@@ -106,7 +126,7 @@
 <details id="reviewPlan" class="history"><summary>今日复盘与明日复习</summary><div id="tomorrow"></div></details>
 <details class="history"><summary>第一课成绩与完整报告</summary><div id="external"></div><div id="records"></div></details>
 <details class="history" id="past"><summary>以前的真人测评与固定题记录</summary></details>
-<p class="tiny">进度保存在本浏览器，第一课保留最近 20 份报告。</p>
+<p class="tiny">未登录时进度保存在本浏览器，第一课保留最近 20 份报告。</p>
 </section>
 <div hidden><div id="savedResult"></div><button id="adTab"></button><button id="oldTab"></button>
 <section class="card" id="adaptive">
@@ -526,7 +546,11 @@ foot|脚（单数）|fʊt|f + oo + t，oo 读 /ʊ/，对比 tooth|short
 toe|脚趾|toʊ|t + oe，oe 在这里读 /oʊ/|toe`.split('\n').map(line=>{
  const [w,zh,ipa,hint,rule]=line.split('|');return {w,zh,ipa,hint,rule};
 });
-const $=id=>document.getElementById(id), stage=$('stage'), key='english-lab-lesson1-v1';
+const $=id=>document.getElementById(id), stage=$('stage'), guestKey='english-lab-lesson1-v1';
+const ownerKey='hi-account-id',owner=readStoreOwner(),key=owner?guestKey+'-'+owner:guestKey;
+function readStoreOwner(){
+ try{return localStorage.getItem('hi-account-id')}catch{return null}
+}
 const familiar='eye face ear nose neck bag foot'.split(' ');
 let state={skills:{},reports:[],round:0}, pos=0, round=null, speaking, locked=false;
 try {state=JSON.parse(localStorage.getItem(key))||state}
@@ -540,7 +564,7 @@ function save(){
    return;
   }
   const data=JSON.stringify(state);
-  localStorage.setItem(key,data);savedSnapshot=data;
+  localStorage.setItem(key,data);savedSnapshot=data;scheduleSync();
  }
  catch{$('storageNote').textContent='无法保存进度，请复制报告后再离开。'}
  stats();
@@ -572,9 +596,9 @@ function stop(){
 function play(id,note,ready,rate=1){
  stop();speaking=note;
  note.textContent='播放中…';
- const fail=()=>{if(speaking===note)note.textContent='播放失败，请重试或检查设备音量。'};
+ const fail=()=>{if(speaking===note){speaking=null;note.textContent='播放失败，请重试或检查设备音量。'}};
  player.onerror=fail;
- player.onended=()=>{note.textContent='播放完毕，可再听一次。';ready?.()};
+ player.onended=()=>{speaking=null;note.textContent='播放完毕，可再听一次。';ready?.()};
  player.src='data:audio/mpeg;base64,'+(human[id]||clips[id]);
  player.preservesPitch=true;player.playbackRate=rate;
  player.play().catch(e=>{if(e.name!=='AbortError')fail()});
@@ -921,7 +945,7 @@ function daily(){
  }
  const last=state.imports[0];
  add('div',last?'最近导入 '+last.date+' · '+last.list.join('、'):'此浏览器尚未导入学习记录。','tiny',panel);
- const hint=add('div','记录只保存在此浏览器，换设备需重新导入。','tiny',panel);
+ const hint=add('div',owner?'账号进度以同步状态为准。':'未登录时只保存在本浏览器。','tiny',panel);
  button('补充已学记录',()=>{$('imports').open=true;entry.focus()},hint,'importLink');
  if(due.length){
   add('strong','先复习','',panel);
@@ -1025,7 +1049,7 @@ function importStudy(start=false){
   for(const w of r.list){
    if(!next.dates[w]||next.dates[w]<r.date)next.dates[w]=r.date;
   }
-  localStorage.setItem(key,JSON.stringify(next));savedSnapshot=JSON.stringify(next);state=next;
+  localStorage.setItem(key,JSON.stringify(next));savedSnapshot=JSON.stringify(next);state=next;scheduleSync();
   message.textContent='已导入 '+r.date+' 的 '+r.list.length+' 项，合计已学 '+known().length+' 项。发音准确度尚未验证。';
   imported();study();if(state.active)save();$('reviewPlan').open=true;
   if(start)startQuiz();
@@ -1159,7 +1183,7 @@ function refreshQueue(){
 function archive(r){
  delete state.active;
  if(r.rows.length){
-  state.reports.unshift({day:dayAt(),at:new Date().toLocaleString('zh-CN',{timeZone:'Asia/Singapore'}),rows:r.rows});
+  state.reports.unshift({id:crypto.randomUUID(),ts:Date.now(),day:dayAt(),at:new Date().toLocaleString('zh-CN',{timeZone:'Asia/Singapore'}),rows:r.rows});
   state.reports.length=Math.min(20,state.reports.length);historyList();
  }
 }
@@ -1284,7 +1308,7 @@ function startQuiz(){
  closeStarter();$('imports').open=false;$('batch').open=false;
  if(!state.active){
   const queue=plan();state.round++;
-  state.active={version:2,queue,rows:[],day:dayAt(),roster:'mix2:'+known().map(x=>x.w).join('|')};
+  state.active={id:crypto.randomUUID(),version:2,queue,rows:[],day:dayAt(),roster:'mix2:'+known().map(x=>x.w).join('|')};
  }
  round=state.active;save();draw();stage.scrollIntoView({block:"start"});
 };
@@ -1326,5 +1350,184 @@ window.addEventListener('pageshow',()=>{
 });
 window.addEventListener('pagehide',stop);
 tick();setInterval(tick,1000);
+function mergeProgress(base,local,remote){
+ const same=(a,b)=>canonical(a)===canonical(b);
+ const union=(a,b,id=x=>x)=>[...new Map([...a,...b].map(x=>[id(x),x])).values()];
+ const mergeSet=(k,id=x=>x)=>{
+  const left=local[k]||[],right=remote[k]||[],before=new Set((base[k]||[]).map(id));
+  const l=new Set(left.map(id)),r=new Set(right.map(id));
+  return union(right,left,id).filter(x=>!before.has(id(x))||l.has(id(x))&&r.has(id(x)));
+ };
+ const out={...remote};
+ for(const k of Object.keys(local)){
+  if(!same(local[k],base[k])&&(remote[k]===undefined||same(remote[k],base[k])))out[k]=local[k];
+ }
+ out.learned=mergeSet('learned');
+ out.extra=mergeSet('extra',x=>x.w);
+ out.upcoming=mergeSet('upcoming').filter(w=>!out.learned.includes(w));
+ out.imports=union(local.imports||[],remote.imports||[],r=>JSON.stringify([r.date,[...r.list].sort(),r.meaning,r.spell,r.first,r.after])).sort((a,b)=>b.date.localeCompare(a.date));
+ out.reports=union(local.reports||[],remote.reports||[],r=>r.id||JSON.stringify([r.at,r.rows])).sort((a,b)=>(b.ts||0)-(a.ts||0)||b.at.localeCompare(a.at,undefined,{numeric:true})).slice(0,20);
+ out.round=Math.max(local.round||0,remote.round||0);
+ out.batchNo=Math.max(local.batchNo||0,remote.batchNo||0);
+ for(const k of ['dates','groups','reviewed']){
+  out[k]={};
+  for(const w of out.learned){
+   const a=local[k]?.[w],b=remote[k]?.[w];
+   if(a||b)out[k][w]=k==='groups'?b||a:[a,b].filter(Boolean).sort().pop();
+  }
+ }
+ for(const w of out.learned)out.groups[w]??=(out.dates[w]||'0000-00-00')+'#00000000';
+ out.skills={...remote.skills};
+ for(const [id,a] of Object.entries(local.skills||{})){
+  const b=remote.skills?.[id],old=base.skills?.[id];
+  if(!b||same(old,b)){out.skills[id]=a;continue}
+  if(same(a,old)||same(a,b))continue;
+  const m={...((a.last||0)>(b.last||0)?a:b)};
+  for(const k of ['errors','tries'])m[k]=(a[k]||0)+(b[k]||0)-(old?.[k]||0);
+  m.review=!!(a.review||b.review);
+  if(m.review)m.streak=Math.min(a.streak||0,b.streak||0);
+  out.skills[id]=m;
+ }
+ const a=local.active,b=remote.active;
+ if(same(b,base.active))out.active=a;
+ else if(!same(a,base.active)&&a&&b&&!same(a,b)){
+  const longer=a.rows.length>b.rows.length?a:b,shorter=longer===a?b:a;
+  if(!same(shorter.rows,longer.rows.slice(0,shorter.rows.length)))throw Error('两台设备有不同的未完成测验，请先分别完成，记录会保留在本机。');
+  out.active=longer;
+ }
+ if(!out.active)delete out.active;
+ else if(out.active.queue.slice(out.active.rows.length).some(q=>!out.learned.includes(q.x.w)))throw Error('未完成测验包含已撤销的词，请先在原设备完成。');
+ const t=local.time,u=remote.time;
+ if(t||u){
+  const day=[t?.day,u?.day].filter(Boolean).sort().pop();
+  const used=v=>v?.day===day?v.used:0;
+  out.time={day,used:Math.min(1800000,Math.max(used(t),used(u),used(t)+used(u)-used(base.time)))};
+ }
+ return out;
+}
+
+function canonical(o){
+ return JSON.stringify(o,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+  Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+}
+const statusCloud=t=>$('cloudStatus').textContent=t;
+let client,loading,working=false,syncTimer;
+function api(){
+ if(!loading)loading=new Promise((resolve,reject)=>{
+  const script=document.createElement('script');
+  script.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js';
+  script.integrity='sha384-FwcSWLQVADltHPNUvAcFYVAWQOxfo21+ooyn1d4/w2k41CctUzs4Fn9o3nO11RE7';
+  script.crossOrigin='anonymous';
+  script.onload=()=>{
+   try{
+    client=window.supabase.createClient('https://odscjspzedqkppebnsbj.supabase.co','sb_publishable_93NwKRbytN-3jNNCUF_EUQ_gECDNxPn',{auth:{storageKey:'hi-lab-auth',detectSessionInUrl:false,flowType:'pkce'}});
+    resolve(client);
+   }catch(e){reject(e)}
+  };
+  script.onerror=()=>reject(Error('登录服务加载失败，请联网重试。'));
+  document.head.append(script);
+ }).catch(e=>{loading=null;throw e});
+ return loading;
+}
+$('loginForm').onsubmit=async e=>{
+ e.preventDefault();
+ if(working)return;
+ working=true;statusCloud('正在连接…');
+ try{
+  const {auth}=await api();
+  const registration=e.submitter?.value==='register';
+  const credentials={email:$('account').value.trim(),password:$('secret').value};
+  const {data,error}=registration?
+   await auth.signUp({...credentials,options:{emailRedirectTo:location.origin+location.pathname}}):
+   await auth.signInWithPassword(credentials);
+  $('secret').value='';
+  if(error){statusCloud(error.status===429?'请求过于频繁，请稍后重试。':registration?'注册未完成，请检查邮箱、密码或稍后重试。':'登录失败，请检查密码和邮箱验证状态。');return}
+  if(!data.session){statusCloud('请在邮件中验证邮箱，再返回本页登录。若验证后跳转的页面打不开，也请返回这里试登录。');return}
+  const uid=data.user.id,accountKey=guestKey+'-'+uid;
+  if($('bring').checked&&!localStorage.getItem(accountKey)&&localStorage.getItem(guestKey)){
+   localStorage.setItem(accountKey,localStorage.getItem(guestKey));
+   localStorage.setItem(accountKey+'-time',JSON.stringify(clock));
+  }
+  localStorage.setItem(ownerKey,uid);
+  location.reload();
+ }catch{statusCloud('连接失败，请检查网络和浏览器存储。')}
+ finally{working=false}
+};
+function scheduleSync(){
+ if(!owner)return;
+ clearTimeout(syncTimer);
+ statusCloud('进度已保存到本机，等待同步…');
+ syncTimer=setTimeout(()=>syncCloud(),600);
+}
+async function syncCloud(){
+ if(!owner||working||document.hidden||localStorage.getItem(ownerKey)!==owner)return;
+ working=true;
+ try{
+  const db=await api();
+  const {data:{session}}=await db.auth.getSession();
+  if(!session||session.user.id!==owner){
+   statusCloud('登录已失效，请退出后重新登录。本地进度已保留。');return
+  }
+  $('signedEmail').textContent=session.user.email;
+  const result=await db.from('hi_progress').select('rev,data').eq('owner',owner).maybeSingle();
+  if(result.error)throw result.error;
+  const remote=result.data?.data||{},rev=result.data?.rev||0;
+  const base=readStore(key+'-base',{});
+  const disk=localStorage.getItem(key);
+  if(disk&&disk!==savedSnapshot){statusCloud('其他标签页已更新，请刷新页面后继续。');return}
+  const local={...state,time:{...clock,used:Math.floor(clock.used/10000)*10000}};
+  const saved=JSON.parse(JSON.stringify(local));
+  const merged=mergeProgress(base,saved,remote);
+  const {time,...progress}=merged;
+  const changes=canonical(progress)!==canonical(state);
+  if(changes&&(round||haltMic||speaking||closeExample||document.activeElement?.matches('input,textarea')||!$('starter').hidden)){
+   statusCloud('另一台设备有新进度。完成当前输入或返回学习页后合并。');return
+  }
+  if(canonical(remote)!==canonical(merged)){
+   const row={data:merged,rev:rev+1,updated_at:new Date().toISOString()};
+   const table=db.from('hi_progress');
+   const request=rev?table.update(row).eq('owner',owner).eq('rev',rev):table.insert({...row,owner});
+   const written=await request.select('rev').maybeSingle();
+   if(written.error||!written.data){statusCloud('云端已变化或写入失败，稍后自动重试。');return}
+  }
+  if(localStorage.getItem(ownerKey)!==owner||localStorage.getItem(key)!==disk){
+   statusCloud('本机有新进度，稍后重新合并。');return
+  }
+  const added=Math.max(0,(time?.used||0)-saved.time.used);
+  if(time?.day===clock.day&&added){
+   clock.used=Math.min(1800000,clock.used+added);writeStore(clockKey,clock);
+  }
+  if(changes){
+   if(round||haltMic||!$('starter').hidden){statusCloud('已收到新记录，返回学习页后继续合并。');return}
+   const snapshot=JSON.stringify(progress);
+   localStorage.setItem(key,snapshot);savedSnapshot=snapshot;
+   state=progress;
+   words.splice(25,words.length-25,...state.extra);
+   pos=Math.max(0,words.findIndex(x=>x.w===state.current));
+   $('silent').checked=state.silent??true;
+   planned=null;imported();historyList();study();
+  }
+  localStorage.setItem(key+'-base',JSON.stringify(merged));
+  statusCloud('已同步 · '+new Date().toLocaleTimeString('zh-CN'));
+ }catch(e){
+  statusCloud(e.message?.startsWith('两台设备')||e.message?.startsWith('未完成测验')?e.message:'暂未同步，请检查网络。保留本地进度，稍后重试。');
+ }finally{working=false}
+}
+$('syncNow').onclick=()=>syncCloud();
+$('logout').onclick=async()=>{
+ localStorage.removeItem(ownerKey);
+ try{await (await api()).auth.signOut({scope:'local'})}
+ finally{localStorage.removeItem('hi-lab-auth');location.reload()}
+};
+window.addEventListener('storage',e=>{if(e.key===ownerKey&&e.newValue!==owner)location.reload()});
+if(owner){
+ $('cloudTitle').textContent='账号同步 · 手机和电脑';
+ $('loginPanel').hidden=true;$('signedPanel').hidden=false;
+ statusCloud('正在检查云端进度…');syncCloud();
+ setInterval(syncCloud,20000);
+ window.addEventListener('online',syncCloud);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncCloud()});
+}
+
 })();
 </script></body></html>

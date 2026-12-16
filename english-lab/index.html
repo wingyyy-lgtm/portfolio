@@ -73,6 +73,11 @@
 #cloudBox summary{font-weight:650}
 #cloudBox input.typed{width:100%;margin:5px 0;font-size:16px}
 #cloudStatus,#signedEmail{overflow-wrap:anywhere}
+#oralStart{margin:9px 0 4px}#oralHint,#oralLog,.speechPanel{overflow-wrap:anywhere}
+.speechPanel input{display:block;width:100%;font-size:16px;margin:6px 0}
+.speechPanel button{max-width:100%;white-space:normal}
+.speechPanel summary{cursor:pointer;padding:6px 0;font-weight:650}
+.speechPanel .row-controls{flex-wrap:wrap}
 </style></head><body><main><div style="font-size:12px;letter-spacing:.14em;font-weight:850;color:#5d718f">ENGLISH LAB · LISTENING</div><h1>Hi</h1><p class="sub">先听、再看、跟着拼。一次学一个词就好。</p>
 <section class="card" id="course">
 <div class="adaptive-head"><strong>第一课 · 身体部位与日常用语</strong><span class="tiny" id="wordCount">课内 25 项</span></div>
@@ -80,7 +85,7 @@
 <div class="tiny" id="timer"></div>
 <details id="cloudBox"><summary id="cloudTitle">手机和电脑同步 · 登录</summary>
 <div id="loginPanel">
-<p class="tiny">第一次请注册并验证邮箱。两台设备用同一账号登录。同步本课词库、学习进度、答题记录和练习时间，不上传录音。</p>
+<p class="tiny">第一次请注册并验证邮箱。两台设备用同一账号登录。同步本课词库、学习进度、答题记录、已保存的口语结果和练习时间。录音不上传到同步服务。</p>
 <form id="loginForm">
 <input type="email" id="account" aria-label="同步邮箱" autocomplete="email" placeholder="邮箱" required class="typed">
 <input type="password" id="secret" aria-label="同步密码" autocomplete="current-password" placeholder="密码（至少 8 位）" required minlength="8" class="typed">
@@ -109,6 +114,8 @@
 <div id="practice">
 <div id="daily"></div>
 <div class="row-controls"><button class="rand-btn secondary" id="study">学习单词</button><button class="rand-btn secondary" id="quiz">开始测验</button></div>
+<button id="oralStart" class="rand-btn secondary wide">口语跟读测验 · 自选</button>
+<p id="oralHint" class="tiny" role="status"></p>
 <div id="starter" hidden>
 <strong>这个浏览器还没有已学词</strong>
 <p class="tiny">勾选你已学过的词，或导入已有记录。未学过的词不会出题。</p>
@@ -123,6 +130,7 @@
 <p class="tiny">学习时可戴耳机听真人录音和合成示范，无需开口或录音。取消勾选后，下轮加入听辨和听写。</p>
 </div>
 <p id="storageNote" role="status" class="tiny"></p>
+<details class="history"><summary>口语跟读记录 · 单独统计</summary><div id="oralLog"></div></details>
 <details id="reviewPlan" class="history"><summary>今日复盘与明日复习</summary><div id="tomorrow"></div></details>
 <details class="history"><summary>第一课成绩与完整报告</summary><div id="external"></div><div id="records"></div></details>
 <details class="history" id="past"><summary>以前的真人测评与固定题记录</summary></details>
@@ -588,7 +596,7 @@ if(state.active?.version!==2 && state.active){
 
 const player=new Audio();
 function stop(){
- haltMic?.();haltReplay?.();closeExample?.();
+ cancelRemote?.();haltMic?.();haltReplay?.();closeExample?.();
  player.onended=player.onerror=null;player.pause();
  if(speaking)speaking.textContent='';
  speaking=null;
@@ -684,18 +692,154 @@ function voices(x){
 
  }
 }
-let haltMic=null,discardVoice=null,haltReplay=null;
+let haltMic=null,discardVoice=null,haltReplay=null,cancelRemote=null;
 function resetVoice(){
  stop();
  discardVoice?.();
- discardVoice=null;haltReplay=null;
+ discardVoice=null;haltReplay=null;cancelRemote=null;
 }
-function pronunciation(x){
+let oral=null;
+function spokenText(t){return t.toLowerCase().replace(/[.!?,]/g,'').replace(/\s+/g,' ').trim()}
+function oralReview(w){
+ const rows=(state.speakingLog||[]).filter(r=>r.w===w&&r.kind!=='skip');
+ for(const kind of ['recognition','assessment']){
+  const pair=rows.filter(r=>r.kind===kind).slice(0,2);
+  if(pair.length===2&&pair.every(r=>kind==='recognition'?!r.match:r.focus.length))return true;
+ }
+ return false;
+}
+function spokenLine(r){
+ const info=r.kind==='skip'?'跳过 · 未计分':r.kind==='recognition'?
+  '仅语音识别 · 听到「'+r.heard+'」 · '+(r.match?'一致':'不一致')+' · 未评发音':
+  'Azure 发音准确度 '+r.accuracy+'/100 · '+r.phones.map(p=>p.label+' '+p.value).join('，');
+ return r.w+' · '+info;
+}
+function oralHistory(){
+ const all=state.speakingLog||[],panel=$('oralLog');panel.replaceChildren();
+ const tests=all.filter(r=>r.kind==='recognition');
+ add('p',all.length?'仅语音识别 · 一致 '+tests.filter(r=>r.match).length+' 次，共识别 '+tests.length+' 次。发音评估另列。':'口语尚未测验。','tiny',panel);
+ if(!all.length)return;
+ const lines=all.map(r=>r.day+' · '+spokenLine(r));
+ button('复制口语报告',async e=>{const b=e.currentTarget;b.textContent=await copyText(lines.join('\n'))?'已复制':'请手动复制'},panel);
+ add('pre',lines.join('\n'),'',panel);
+}
+function oralStart(){
+ if(round||oral||$('practice').hidden)return;
+ if($('silent').checked&&!confirm('自习室模式免开口。要单独开始口语测验吗？不会更改自习室设置，也不会自动开启麦克风。'))return;
+ closeStarter();
+ const pool=mix(known().filter(x=>!x.extra));
+ if(!pool.length){$('oralHint').textContent='先在学习卡标记至少一个已学的课内词，再开始口语测验。';return}
+ const last=x=>state.speakingLog?.find(r=>r.w===x.w)?.ts||0;
+ pool.sort((a,b)=>Number(oralReview(b.w))-Number(oralReview(a.w))||last(a)-last(b));
+ oral={queue:pool.slice(0,5),index:0,rows:[]};oralDraw();
+}
+function oralDraw(){
+ resetVoice();stage.replaceChildren();stats();
+ const x=oral.queue[oral.index];
+ if(!x){
+  const done=oral.rows;oral=null;stats();
+  add('h2','口语跟读完成');
+  const recognized=done.filter(r=>r.kind==='recognition');
+  add('p','识别一致 '+recognized.filter(r=>r.match).length+' 次 · 不一致 '+recognized.filter(r=>!r.match).length+' 次 · 跳过 '+done.filter(r=>r.kind==='skip').length+' 次');
+  add('pre',done.map(spokenLine).join('\n'));
+  button('返回学习',study);return;
+ }
+ add('div','口语跟读 · '+(oral.index+1)+' / '+oral.queue.length,'question-tags');
+ add('div',x.w,'sound-text');add('div',x.zh,'translation');
+ const row=add('div','','row-controls'),note=add('p','','tiny');
+ const source=human[x.w]?x.w:sounds[x.w][4];
+ button(human[x.w]?'▶ 真人美音':'▶ 合成示范',()=>play(source,note),row,'rand-btn');
+ button('▶ 0.7×',()=>play(source,note,null,.7),row);
+ let attempt=null;
+ const result=add('p','','tiny');result.setAttribute('role','status');
+ pronunciation(x,r=>{
+  attempt=r;
+  if(!r){submit.disabled=true;result.textContent='';return}
+  result.textContent=spokenLine(r)+(r.focus?.length?'。可再听 '+r.focus.join('、'):'');
+  submit.disabled=false;
+ });
+ const submit=button('保存本次结果并继续',()=>next(attempt),stage,'rand-btn wide');submit.disabled=true;
+ button('跳过 · 不计分',()=>next({kind:'skip'}));
+ button('结束跟读，返回学习',study);
+ function next(data){
+  if(!data||!oral)return;
+  const r={...data,id:crypto.randomUUID(),day:dayAt(),ts:Date.now(),w:x.w};
+  state.speakingLog=[r,...(state.speakingLog||[])].slice(0,300);
+  oral.rows.push(r);oral.index++;save();oralDraw();
+ }
+ stage.scrollIntoView({block:'start'});
+}
+$('oralStart').onclick=oralStart;
+function wav16(samples){
+ const bytes=new ArrayBuffer(44+samples.length*2),v=new DataView(bytes);
+ const put=(i,t)=>[...t].forEach((c,k)=>v.setUint8(i+k,c.charCodeAt(0)));
+ put(0,'RIFF');v.setUint32(4,bytes.byteLength-8,true);put(8,'WAVEfmt ');
+ v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+ v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
+ put(36,'data');v.setUint32(40,samples.length*2,true);
+ samples.forEach((n,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,n))*32767,true));
+ return bytes;
+}
+function parseAssessment(json,x){
+ const best=json.NBest?.[0];
+ const score=a=>a?.PronunciationAssessment?.AccuracyScore??a?.AccuracyScore;
+ const valid=v=>Number.isFinite(v)&&v>=0&&v<=100;
+ if(json.RecognitionStatus!=='Success'||!valid(score(best))||!Array.isArray(best.Words)||
+   spokenText(best.Words.map(w=>w.Word).join(' '))!==x.w||
+   best.Words.some(w=>!w.Phonemes?.length||['Omission','Insertion'].includes(w.ErrorType||w.PronunciationAssessment?.ErrorType)))return null;
+ const phones=best.Words.flatMap(w=>w.Phonemes.map((p,i)=>{
+  if(!/^(aa|ae|ah|ao|aw|ay|eh|er|ey|ih|iy|ow|oy|uh|uw|b|ch|d|dh|f|g|hh|jh|k|l|m|n|ng|p|r|s|sh|t|th|v|w|y|z|zh)[012]?$/i.test(p.Phoneme||''))return {label:'',value:null};
+  const vowel=/^(aa|ae|ah|ao|aw|ay|eh|er|ey|ih|iy|ow|oy|uh|uw)[012]?$/i.test(p.Phoneme);
+  const label=(i===w.Phonemes.length-1?'词尾':'')+(vowel?'元音':'辅音')+' '+p.Phoneme;
+  return {label,value:score(p)};
+ }));
+ if(!phones.length||phones.some(p=>!valid(p.value)||p.label.endsWith('undefined')))return null;
+ return {kind:'assessment',accuracy:score(best),phones,focus:phones.filter(p=>p.value<60).map(p=>p.label)};
+}
+function assessmentUI(box,x,recording,say,report){
+ const d=add('details','','',box);
+ add('summary','可选 · Azure 音素评估（需自备服务）','',d);
+ add('p','默认关闭。需 Azure Speech 资源名和短期访问令牌，勿填永久密钥。点击评估会将本次录音发送至微软，可能产生费用。令牌仅用于本次请求。低于 60 的音仅作复习提示。','tiny',d);
+ const resource=add('input','','typed',d);resource.placeholder='Azure Speech 资源名';resource.autocomplete='off';
+ const token=add('input','','typed',d);token.type='password';token.autocomplete='off';token.placeholder='短期令牌（非密钥）';
+ let controller;
+ const assess=button('同意发送本次录音并评估',async()=>{
+  const name=resource.value.trim(),access=token.value.trim(),clip=recording();
+  if(!clip)return say('请先录音并停止，再评估。');
+  if(!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/i.test(name)||!/^eyJ[\w.-]{100,}$/.test(access))return say('请检查资源名和短期令牌。未发送录音。');
+  token.value='';stop();report?.(null);assess.disabled=true;say('正在评估…');
+  controller=new AbortController();
+  const signal=controller.signal,timer=setTimeout(()=>{controller.abort();say('评估超时，未评分。')},18000);
+  try{
+   const ctx=new OfflineAudioContext(1,1,16000);
+   const audio=await ctx.decodeAudioData(await clip.arrayBuffer());
+   const header={ReferenceText:x.w,GradingSystem:'HundredMark',Granularity:'Phoneme',Dimension:'Comprehensive',EnableMiscue:true};
+   const res=await fetch('https://'+name+'.cognitiveservices.azure.com/stt/speech/recognition/conversation/cognitiveservices/v1?language=en-US&format=detailed',{
+    method:'POST',redirect:'error',referrerPolicy:'no-referrer',signal,
+    headers:{Authorization:'Bearer '+access,'Pronunciation-Assessment':btoa(JSON.stringify(header)),'Content-Type':'audio/wav; codecs=audio/pcm; samplerate=16000'},
+    body:wav16(audio.getChannelData(0))
+   });
+   if(!res.ok)throw Error();
+   const r=parseAssessment(await res.json(),x);
+   if(signal.aborted||clip!==recording()||!box.isConnected)return;
+   if(!r)throw Error();
+   say(spokenLine({...r,w:x.w}));report?.(r);
+  }catch{if(box.isConnected&&clip===recording()&&!signal.aborted)say('未获得完整的音素评估，未评分。请检查服务、权限与录音。')}
+  finally{clearTimeout(timer);assess.disabled=false}
+ },d);
+ return ()=>controller?.abort();
+}
+
+function pronunciation(x,report){
+ let clip=null,generation=0;
+
  const box=add('details','','sound-box',stage);
- add('summary','跟读练习 · 录音对照与识别（自选）','',box);
- add('p','戴耳机，先听示范，再录下自己读的 '+x.w+'。录音最长 10 秒，仅供本页回放，换词即清除。','tiny',box);
+ box.classList.add('speechPanel');
+ add('summary','口语跟读 · 录音对照','',box);
+ box.open=!!report;
+ add('p','戴耳机，先听示范，再录下自己读的 '+x.w+'。录音最长 10 秒，换词清除。默认仅本地回放。识别时请另读一次。','tiny',box);
  const row=add('div','','row-controls',box);
- const record=button('开始录音',capture,row);
+ const record=button('🎙 开始录音',capture,row);
  const replay=button('听我的录音',()=>{stop();own.currentTime=0;own.play().catch(()=>say('回放失败，请重新录音。'))},row);
  replay.disabled=true;
  const own=new Audio();
@@ -703,47 +847,57 @@ function pronunciation(x){
  const status=add('p','','tiny',box);
  status.setAttribute('role','status');
  const say=t=>status.textContent=t;
+ own.onplaying=()=>say('正在回放你的录音…');
+ own.onended=()=>say('回放完毕，可再听上方示范作对比。');
+ own.onerror=()=>{if(url)say('设备无法回放该录音，请重新录制。')};
  const Engine=window.SpeechRecognition||window.webkitSpeechRecognition;
  const recognition=add('details','','',box);
- add('summary','试试浏览器能不能听懂','',recognition);
- add('p','单独读一次。浏览器可能将这次语音发送给识别服务。结果只对比单词，不能判断每个音是否准确，不计成绩。','tiny',recognition);
+ add('summary','仅语音识别 · 检查单词是否一致','',recognition);
+ recognition.open=!!report;
+ add('p','单独读一次。浏览器可能将这次语音发送给识别服务。结果只对比单词，无法判断音素准确度。'+(report?'点保存才计入口语记录。':'学习模式不计成绩。'),'tiny',recognition);
  const test=button('同意并开始识别',listen,recognition);
  if(!Engine){test.disabled=true;test.textContent='此浏览器不支持识别，可录音对照'}
+ const cancelAssessment=assessmentUI(box,x,()=>clip,say,report);
+ cancelRemote=cancelAssessment;
+ add('p','iPhone 请用 Safari，Mac 请用 Safari 或 Chrome。在网站设置中允许麦克风，系统也需允许浏览器使用麦克风。识别还可能需要语音识别权限。','tiny',box);
  function clear(){
+  cancelAssessment();clip=null;
   own.pause();own.removeAttribute('src');replay.disabled=true;
   if(url)URL.revokeObjectURL(url);
   url=null;
  }
- discardVoice=clear;
+ discardVoice=()=>{generation++;clear()};
  box.ontoggle=()=>{if(!box.open)stop()};
  recognition.ontoggle=()=>{if(!recognition.open&&test.textContent==='停止识别')stop()};
  async function capture(){
   if(record.textContent==='停止录音'){haltMic?.();return}
   stop();own.pause();
   if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){say('此浏览器无法录音，请尝试其他浏览器。');return}
+  const version=++generation;
   let stream,rec,timer;
   const chunks=[];
   const end=()=>{
    clearTimeout(timer);
    if(rec?.state==='recording'){try{rec.stop()}catch{}}
    stream?.getTracks().forEach(t=>t.stop());
-   haltMic=null;record.disabled=false;record.textContent='开始录音';
+   haltMic=null;record.disabled=false;record.textContent='🎙 开始录音';
    say(rec?'正在准备回放…':'已取消录音。');
   };
   haltMic=end;record.disabled=true;say('请允许使用麦克风。');
   try{
    stream=await navigator.mediaDevices.getUserMedia({audio:true});
    if(haltMic!==end){stream.getTracks().forEach(t=>t.stop());return}
-   rec=new MediaRecorder(stream);
+   const mime=['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(t=>MediaRecorder.isTypeSupported?.(t));
+   rec=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);
    rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
    rec.onstop=()=>{
     if(haltMic===end)end();
-    if(!box.isConnected||discardVoice!==clear||haltMic)return;
+    if(!box.isConnected||version!==generation||haltMic)return;
     if(!chunks.length){say('没有录到声音，请再试一次。');return}
-    clear();url=URL.createObjectURL(new Blob(chunks,{type:rec.mimeType||chunks[0].type}));
+    clear();clip=new Blob(chunks,{type:rec.mimeType||chunks[0].type});url=URL.createObjectURL(clip);
     own.src=url;replay.disabled=false;say('已录好。交替听自己的录音和上方示范。');
    };
-   rec.start();clear();record.disabled=false;record.textContent='停止录音';say('正在录音，读完请点停止。');
+   rec.start();clear();report?.(null);record.disabled=false;record.textContent='停止录音';say('正在录音，读完请点停止。');
    timer=setTimeout(end,10000);
   }catch{
    if(haltMic===end){end();say('麦克风无法使用，请检查权限后重试。')}
@@ -751,7 +905,7 @@ function pronunciation(x){
  }
  function listen(){
   if(test.textContent==='停止识别'){stop();return}
-  stop();own.pause();
+  stop();own.pause();cancelAssessment();report?.(null);
   let engine,timer;
   function end(){
    clearTimeout(timer);haltMic=null;test.textContent='同意并开始识别';
@@ -766,6 +920,8 @@ function pronunciation(x){
     if(!heard){end();say('未识别到单词，请重试。');return}
     const clean=t=>t.toLowerCase().replace(/[.!?,]/g,'').replace(/\s+/g,' ').trim();
     end();
+    if(!clean(heard)){say('没有可识别的单词，未计分。');return}
+    report?.({kind:'recognition',heard,match:clean(heard)===clean(x.w)});
     say('听到「'+heard+'」。'+(clean(heard)===clean(x.w)?'识别词一致，发音准确度仍未验证。':'与 '+x.w+' 不同，也可能是识别误差。再听一遍示范试试。'));
    };
    engine.onerror=e=>{end();say(e.error==='not-allowed'?'未获麦克风或识别权限。':'这次无法识别，可重试或改用录音对照。')};
@@ -918,6 +1074,7 @@ function previewWords(panel){
 }
 function daily(){
  const panel=$('daily');panel.replaceChildren();
+ if(oral)return;
  if(round){
   const details=add('details','','',panel);
   add('summary','暂停测验去预习 · 已提交的答案会保留','',details);
@@ -956,6 +1113,8 @@ function daily(){
   add('div','拼读提醒 · '+r.note,'tiny',panel);
 }
 function recap(parent){
+ const speaking=known().filter(x=>oralReview(x.w));
+ if(speaking.length)add('p','下次口语优先练 · '+speaking.map(x=>x.w).join('、'),'tiny',parent);
  const errors=known().filter(needs),today=known().filter(x=>state.dates[x.w]===dayAt()&&!needs(x));
  const box=add('div','','sound-box',parent);
  const rows=state.reports.filter(r=>r.day===dayAt()).flatMap(r=>r.rows).filter(a=>a.ok!==null);
@@ -968,6 +1127,7 @@ function recap(parent){
   if(scores.length)add('div',(retry?'今日复测':'今日初测')+' · '+scores.join('，'),'tiny',box);
  }
  for(const r of state.imports.filter(r=>r.date===dayAt())){
+  if(r.total){add('div','第一课 · '+r.total+' · 跳过 '+r.skipped+' 题 · 口语尚未测验','tiny',box);continue}
   add('div','语音学习 · 词义 '+r.meaning+'，拼写 '+r.spell+'，拼读首次 '+r.first+'，纠正后 '+r.after+'。发音准确度尚未验证。','tiny',box);
  }
  add('strong','明天先复习','',box);
@@ -978,6 +1138,7 @@ function recap(parent){
  for(const r of focus)add('div','拼读 · '+r.note,'tiny',box);
 }
 function recordText(r){
+ if(r.total)return ['日期：'+r.date,'已学：'+r.list.join(', '),'总成绩：'+r.total,'跳过：'+r.skipped,'口语：未测'].join('\n');
  return ['日期：'+r.date,'已学：'+r.list.join(', '),'词义：'+r.meaning,'拼写：'+r.spell,
  '自然拼读：'+r.first,'纠正后：'+r.after,'薄弱点：'+r.note,'发音准确度：尚未验证'].join('\n');
 }
@@ -986,7 +1147,7 @@ function parseRecord(text){
  for(const line of text.trim().split(/\r?\n/)){
   if(!line.trim())continue;
   const pair=line.match(/^\s*([^:：]+)[:：](.*)$/);
-  if(!pair||fields.has(pair[1].trim())||!['日期','已学','词义','拼写','自然拼读','纠正后','薄弱点','发音准确度'].includes(pair[1].trim()))throw Error('请按模板填写，每项一行，不要重复。');
+  if(!pair||fields.has(pair[1].trim())||!['日期','已学','词义','拼写','自然拼读','纠正后','薄弱点','发音准确度','总成绩','跳过','口语'].includes(pair[1].trim()))throw Error('请按模板填写，每项一行，不要重复。');
   fields.set(pair[1].trim(),pair[2].trim());
  }
  const date=fields.get('日期')||'';
@@ -1001,6 +1162,12 @@ function parseRecord(text){
   if(!m||+m[2]===0||+m[1]>+m[2])throw Error(k+' 请填写正确数/总题数，或填未测。');
   return Number(m[1])+'/'+Number(m[2]);
  }
+ if(fields.has('总成绩')){
+  const total=score('总成绩'),skipped=fields.get('跳过');
+  if(total==='未测'||!/^\d{1,4}$/.test(skipped||'')||fields.get('口语')!=='未测'||fields.size!==5)throw Error('请按汇总格式填写日期、已学、总成绩、跳过和口语（未测）。');
+  return {date,list,total,skipped:Number(skipped),pronunciation:null};
+ }
+ if(fields.has('跳过')||fields.has('口语'))throw Error('请补充总成绩。');
  const note=fields.get('薄弱点')||'';
  if(note.length>500)throw Error('薄弱点请控制在 500 字内。');
  return {date,list,meaning:score('词义'),spell:score('拼写'),first:score('自然拼读'),after:score('纠正后'),note,pronunciation:null};
@@ -1009,7 +1176,7 @@ function imported(){
  const box=$('external');box.replaceChildren();
  for(const r of state.imports){
   const d=add('details','','',box);
-  add('summary',r.date+' · 语音学习 · '+r.list.length+' 项','',d);
+  add('summary',r.date+(r.total?' · 第一课 '+r.total+' · 跳过 '+r.skipped+' · 口语未测':' · 语音学习 · '+r.list.length+' 项'),'',d);
   add('pre',recordText(r),'',d);
   button('复制跨设备导入链接',async e=>{
    const b=e.currentTarget;
@@ -1034,7 +1201,8 @@ $('file').onchange=async e=>{
 function importStudy(start=false){
  try{
   const r=parseRecord(entry.value);
-  const identity=v=>[v.date,[...v.list].sort().join(','),v.meaning,v.spell,v.first,v.after].join('|');
+  const identity=v=>[v.date,[...v.list].sort().join(','),v.meaning,v.spell,v.first,v.after,v.total,v.skipped].join('|');
+  if(r.total&&state.reports.some(t=>t.day===r.date&&t.rows.filter(a=>a.ok).length+'/'+t.rows.filter(a=>a.ok!==null).length===r.total&&t.rows.filter(a=>a.ok===null).length===r.skipped&&[...new Set(t.rows.map(a=>a.w))].sort().join()===r.list.slice().sort().join()))throw Error('已找到当天这组词的同分报告，保留原有答题明细。');
   const duplicate=state.imports.some(v=>identity(v)===identity(r));
   if(duplicate&&r.list.every(w=>state.learned.includes(w))){
    if(start)return startQuiz();
@@ -1051,7 +1219,7 @@ function importStudy(start=false){
   }
   localStorage.setItem(key,JSON.stringify(next));savedSnapshot=JSON.stringify(next);state=next;scheduleSync();
   message.textContent='已导入 '+r.date+' 的 '+r.list.length+' 项，合计已学 '+known().length+' 项。发音准确度尚未验证。';
-  imported();study();if(state.active)save();$('reviewPlan').open=true;
+  pendingImport=null;imported();study();if(state.active)save();$('reviewPlan').open=true;
   if(start)startQuiz();
  }catch(e){message.textContent=e instanceof SyntaxError?'原记录读取失败，未写入。':e.message}
 };
@@ -1059,6 +1227,7 @@ function importStudy(start=false){
 $('importBtn').onclick=()=>importStudy();
 $('importStart').onclick=()=>importStudy(true);
 // Keep transferred records in the URL fragment, never in a server request.
+let pendingImport=null;
 function importLink(){
  if(!location.hash.startsWith('#record='))return;
  const token=location.hash.slice(8);
@@ -1068,13 +1237,13 @@ function importLink(){
   if(token.length>16000||!/^[A-Za-z0-9_-]+$/.test(token))throw Error();
   const bytes=Uint8Array.from(atob(token.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
   const r=parseRecord(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-  entry.value=recordText(r);
-  message.textContent='请核对 '+r.date+' 的 '+r.list.length+' 个词。确认后合并到本浏览器，保留已有成绩和已答题目。';
+  entry.value=recordText(r);pendingImport={text:entry.value,token};
+  message.textContent=(owner?'':'要同步到云端，请先在上方登录。')+'请核对 '+r.date+' 的 '+r.list.length+' 个词。确认后合并到本浏览器，保留已有成绩和已答题目。';
  }catch{message.textContent='链接内容不完整，请重新打开完整链接或粘贴学习记录。'}
 }
 importLink();
 function study(){
- closeStarter();resetVoice();round=null;refreshQueue();stage.replaceChildren();
+ oral=null;closeStarter();resetVoice();round=null;refreshQueue();stage.replaceChildren();
  const sel=add('select','','typed');sel.setAttribute('aria-label','选择单词');
  words.forEach((x,i)=>add('option',(i+1)+' · '+x.w+(state.learned.includes(x.w)?'  ✓':''),'',sel));
  sel.autocomplete='off';sel.selectedIndex=pos;
@@ -1119,9 +1288,12 @@ function stats(){
  const due=dueWords();
  $('wordCount').textContent='课内 25 项'+(state.extra.length?' · 自添 '+state.extra.length+' 项':'');
  $('stats').textContent='已学习 '+list.length+' / '+words.length+' · 待复习 '+due.length+' 词';
- $('quiz').disabled=!!round;
+ oralHistory();
+ $('oralStart').hidden=!!oral||!!round;
+ $('oralHint').textContent=oral?'可随时跳过，识别一致不代表发音标准。':$('silent').checked?'自习室免开口。口语测验可单独开启，不改变自习室设置。':'口语单独记录，每轮最多 5 个已学课内词。';
+ $('quiz').disabled=!!round||!!oral;
  $('quiz').textContent=round?'测验中':state.active?'继续测验':'开始测验';
- $('silent').disabled=!!state.active;
+ $('silent').disabled=!!state.active||!!oral;
  $('importStart').hidden=!!round||$('practice').hidden;
  $('guide').textContent=!list.length?'学完一个词，点「标记已学习」即可测验。':list.length===1?'只测已学的词。学到两个词后开放选择题。':'只测已学习的词，每轮最多 8 道基础题，另加最多 2 道复测。';
 }
@@ -1300,7 +1472,7 @@ $('openImport').onclick=()=>{
 $('backLearn').onclick=()=>{study();stage.scrollIntoView({block:'start'})};
 $('quiz').onclick=startQuiz;
 function startQuiz(){
- if(round||$('practice').hidden)return;
+ if(round||oral||$('practice').hidden)return;
  if(!known().length){
   if(entry.value.trim()&&$('imports').open)return $('openImport').click();
   return openStarter();
@@ -1330,7 +1502,7 @@ const clockKey=key+'-time';
 let clock=readStore(clockKey,{}),lastTick=Date.now(),activity=lastTick;
 function tick(){
  const now=Date.now(),day=new Date().toLocaleDateString('sv-SE');
- if(clock.day!==day){clock={day,used:0};if(!round)refreshQueue();stats()}
+ if(clock.day!==day){clock={day,used:0};if(!round&&!oral)refreshQueue();stats()}
  if(!document.hidden&&now-activity<60000&&clock.used<1800000){
   clock.used+=Math.max(0,Math.min(1500,now-lastTick));
   writeStore(clockKey,clock);
@@ -1365,7 +1537,8 @@ function mergeProgress(base,local,remote){
  out.learned=mergeSet('learned');
  out.extra=mergeSet('extra',x=>x.w);
  out.upcoming=mergeSet('upcoming').filter(w=>!out.learned.includes(w));
- out.imports=union(local.imports||[],remote.imports||[],r=>JSON.stringify([r.date,[...r.list].sort(),r.meaning,r.spell,r.first,r.after])).sort((a,b)=>b.date.localeCompare(a.date));
+ out.imports=union(local.imports||[],remote.imports||[],r=>JSON.stringify([r.date,[...r.list].sort(),r.meaning,r.spell,r.first,r.after,r.total,r.skipped])).sort((a,b)=>b.date.localeCompare(a.date));
+ out.speakingLog=union(local.speakingLog||[],remote.speakingLog||[],r=>r.id).sort((a,b)=>b.ts-a.ts).slice(0,300);
  out.reports=union(local.reports||[],remote.reports||[],r=>r.id||JSON.stringify([r.at,r.rows])).sort((a,b)=>(b.ts||0)-(a.ts||0)||b.at.localeCompare(a.at,undefined,{numeric:true})).slice(0,20);
  out.round=Math.max(local.round||0,remote.round||0);
  out.batchNo=Math.max(local.batchNo||0,remote.batchNo||0);
@@ -1449,6 +1622,9 @@ $('loginForm').onsubmit=async e=>{
    localStorage.setItem(accountKey+'-time',JSON.stringify(clock));
   }
   localStorage.setItem(ownerKey,uid);
+  if(pendingImport&&$('imports').open&&entry.value===pendingImport.text){
+   history.replaceState(null,'',location.pathname+location.search+'#record='+pendingImport.token);
+  }
   location.reload();
  }catch{statusCloud('连接失败，请检查网络和浏览器存储。')}
  finally{working=false}
@@ -1480,7 +1656,7 @@ async function syncCloud(){
   const merged=mergeProgress(base,saved,remote);
   const {time,...progress}=merged;
   const changes=canonical(progress)!==canonical(state);
-  if(changes&&(round||haltMic||speaking||closeExample||document.activeElement?.matches('input,textarea')||!$('starter').hidden)){
+  if(changes&&(oral||round||haltMic||speaking||closeExample||document.activeElement?.matches('input,textarea')||!$('starter').hidden)){
    statusCloud('另一台设备有新进度。完成当前输入或返回学习页后合并。');return
   }
   if(canonical(remote)!==canonical(merged)){
@@ -1498,7 +1674,7 @@ async function syncCloud(){
    clock.used=Math.min(1800000,clock.used+added);writeStore(clockKey,clock);
   }
   if(changes){
-   if(round||haltMic||!$('starter').hidden){statusCloud('已收到新记录，返回学习页后继续合并。');return}
+   if(oral||round||haltMic||!$('starter').hidden){statusCloud('已收到新记录，返回学习页后继续合并。');return}
    const snapshot=JSON.stringify(progress);
    localStorage.setItem(key,snapshot);savedSnapshot=snapshot;
    state=progress;

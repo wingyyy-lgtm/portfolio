@@ -45,12 +45,26 @@
 #course .sound-text{overflow-wrap:anywhere}#course .tiny{font-size:13px}
 #course .history pre{white-space:pre-wrap;overflow-wrap:anywhere}
 #stage .question-tags{overflow-wrap:anywhere}
+#daily{margin-top:13px;font-size:14px}
+.wordLinks{display:flex;gap:6px;flex-wrap:wrap;margin:5px 0 10px}
+.wordLinks button{min-height:36px;padding:7px 10px;font-size:14px}
+#entry{width:100%;font-size:14px;line-height:1.6;font-family:inherit}
+#file{max-width:100%}#importInfo,#daily,#tomorrow{overflow-wrap:anywhere}
+#course #imports{margin:12px 0;font-size:14px}
+#course #imports summary{color:#184683;font-weight:650}
 </style></head><body><main><div style="font-size:12px;letter-spacing:.14em;font-weight:850;color:#5d718f">ENGLISH LAB · LISTENING</div><h1>Hi</h1><p class="sub">先听、再看、跟着拼。一次学一个词就好。</p>
 <section class="card" id="course">
 <div class="adaptive-head"><strong>第一课 · 身体部位与日常用语</strong><span class="tiny">25 项</span></div>
 <p class="tiny" id="stats"></p>
 <div class="tiny" id="timer"></div>
+<details id="imports"><summary>导入 ChatGPT 语音学习记录</summary>
+<p class="tiny">选择记录文件，或按模板粘贴文字。仅在本浏览器保存。导入的词会加入已学，成绩按原始汇总保存，发音保持未验证。</p>
+<input type="file" id="file" accept=".txt,text/plain" aria-label="选择学习记录">
+<textarea class="typed" id="entry" rows="8" maxlength="4000" aria-label="语音学习记录" placeholder="日期：年-月-日&#10;已学：用英文逗号分隔&#10;词义：正确数/总题数"></textarea>
+<div class="row-controls"><button class="rand-btn secondary" id="sample">填写模板</button><button class="rand-btn" id="importBtn">确认导入</button></div>
+<p id="importInfo" role="status" class="tiny"></p></details>
 <div id="practice">
+<div id="daily"></div>
 <div class="row-controls"><button class="rand-btn secondary" id="study">学习单词</button><button class="rand-btn secondary" id="quiz">开始测验</button></div>
 <div id="stage"></div>
 <p class="tiny" id="guide"></p>
@@ -58,7 +72,8 @@
 <p class="tiny">学习时可戴耳机点播美式合成音，无需开口或录音。取消勾选后，下轮加入听辨和听写。</p>
 </div>
 <p id="storageNote" role="status" class="tiny"></p>
-<details class="history"><summary>第一课成绩与完整报告</summary><div id="records"></div></details>
+<details id="reviewPlan" class="history"><summary>今日复盘与明日复习</summary><div id="tomorrow"></div></details>
+<details class="history"><summary>第一课成绩与完整报告</summary><div id="external"></div><div id="records"></div></details>
 <details class="history" id="past"><summary>以前的真人测评与固定题记录</summary></details>
 <p class="tiny">进度保存在本浏览器，第一课保留最近 20 份报告。</p>
 </section>
@@ -485,8 +500,9 @@ const familiar='eye face ear nose neck bag foot'.split(' ');
 let state={skills:{},reports:[],round:0}, pos=0, round=null, speaking, locked=false;
 try {state=JSON.parse(localStorage.getItem(key))||state}
 catch { $('storageNote').textContent='课程记录读取失败，请检查浏览器存储。' }
+let savedSnapshot=JSON.stringify(state);
 function save(){
- try{localStorage.setItem(key,JSON.stringify(state))}
+ try{localStorage.setItem(key,JSON.stringify(state));savedSnapshot=JSON.stringify(state)}
  catch{$('storageNote').textContent='无法保存进度，请复制报告后再离开。'}
  stats();
 }
@@ -568,6 +584,129 @@ function teach(x){
  add('summary','音标与拼读说明（选看）','',detail);
  add('div','/'+x.ipa+'/  '+x.hint,'',detail);
 }
+const dayAt=(offset=0)=>{
+ const d=new Date();d.setDate(d.getDate()+offset);
+ return d.toLocaleDateString('sv-SE');
+};
+state.imports??=[];
+state.dates??={};
+state.reviewed??={};
+const modesAll=['meaning','spell','dict','listen'];
+function needs(x){return modesAll.some(m=>state.skills[x.w+'|'+m]?.review)}
+function dueWords(){
+ const day=dayAt(),yesterday=dayAt(-1);
+ return known().filter(x=>needs(x)||(state.dates[x.w]&&state.dates[x.w]<day&&
+  (!state.reviewed[x.w]||state.reviewed[x.w]<=state.dates[x.w])))
+ .sort((a,b)=>Number(needs(b))-Number(needs(a))||Number(state.dates[b.w]===yesterday)-Number(state.dates[a.w]===yesterday));
+}
+function showWord(x){
+ pos=words.indexOf(x);state.current=x.w;save();study();
+}
+function wordLinks(group,parent){
+ const row=add('div','','wordLinks',parent);
+ for(const x of group)button(x.w+ (needs(x)?' · 错题或待练':''),()=>showWord(x),row);
+}
+function daily(){
+ const panel=$('daily');panel.replaceChildren();panel.hidden=!!round;
+ if(round)return;
+ const due=dueWords();
+ add('strong','先复习','',panel);
+ if(due.length)wordLinks(due,panel);
+ else add('div','今天没有到期的词，可以直接预习。','tiny',panel);
+ const targets=words.filter(x=>!state.learned.includes(x.w)).slice(0,3);
+ if(targets.length){
+  add('strong','接下来预习 · 自选一个','',panel);
+  wordLinks(targets,panel);
+ }
+ const last=state.imports.find(r=>r.note&&dayAt(-1)<=r.date);
+ if(last)add('div','拼读提醒 · '+last.note,'tiny',panel);
+}
+function recap(parent){
+ const errors=known().filter(needs),today=known().filter(x=>state.dates[x.w]===dayAt()&&!needs(x));
+ const box=add('div','','sound-box',parent);
+ const rows=state.reports.filter(r=>r.day===dayAt()).flatMap(r=>r.rows).filter(a=>a.ok!==null);
+ for(const retry of [false,true]){
+  const scores=[];
+  for(const m of modesAll){
+   const group=rows.filter(a=>a.m===m&&!!a.retry===retry);
+   if(group.length)scores.push(labels[m]+' '+group.filter(a=>a.ok).length+'/'+group.length);
+  }
+  if(scores.length)add('div',(retry?'今日复测':'今日初测')+' · '+scores.join('，'),'tiny',box);
+ }
+ for(const r of state.imports.filter(r=>r.date===dayAt())){
+  add('div','语音学习 · 词义 '+r.meaning+'，拼写 '+r.spell+'，拼读首次 '+r.first+'，纠正后 '+r.after+'。发音准确度尚未验证。','tiny',box);
+ }
+ add('strong','明天先复习','',box);
+ if(errors.length)add('div','错题和待练词 · '+errors.map(x=>x.w).join('、'),'',box);
+ if(today.length)add('div','今天新学 · '+today.map(x=>x.w).join('、'),'',box);
+ if(!errors.length&&!today.length)add('div','暂无新增错题或新词，继续按进度学习。','tiny',box);
+ const focus=state.imports.filter(r=>r.date===dayAt()&&r.note);
+ for(const r of focus)add('div','拼读 · '+r.note,'tiny',box);
+}
+function recordText(r){
+ return ['日期：'+r.date,'已学：'+r.list.join(', '),'词义：'+r.meaning,'拼写：'+r.spell,
+ '自然拼读：'+r.first,'纠正后：'+r.after,'薄弱点：'+r.note,'发音准确度：尚未验证'].join('\n');
+}
+function parseRecord(text){
+ const fields=new Map();
+ for(const line of text.trim().split(/\r?\n/)){
+  if(!line.trim())continue;
+  const pair=line.match(/^\s*([^:：]+)[:：](.*)$/);
+  if(!pair||fields.has(pair[1].trim())||!['日期','已学','词义','拼写','自然拼读','纠正后','薄弱点','发音准确度'].includes(pair[1].trim()))throw Error('请按模板填写，每项一行，不要重复。');
+  fields.set(pair[1].trim(),pair[2].trim());
+ }
+ const date=fields.get('日期')||'';
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||date>dayAt())throw Error('请填写有效的学习日期，不能晚于今天。');
+ const tokens=(fields.get('已学')||'').toLowerCase().split(/[,，、]/).map(w=>w.trim().replace(/\s+/g,' '));
+ const list=[...new Set(tokens)];
+ if(list.some(w=>!words.some(x=>x.w===w)))throw Error('已学栏请只填第一课英文词或短语，用逗号分隔。');
+ function score(k){
+  const v=(fields.get(k)||'').replace(/\s/g,'');
+  if(!v||v==='未测')return '未测';
+  const m=v.match(/^(\d{1,4})\/(\d{1,4})$/);
+  if(!m||+m[2]===0||+m[1]>+m[2])throw Error(k+' 请填写正确数/总题数，或填未测。');
+  return Number(m[1])+'/'+Number(m[2]);
+ }
+ const note=fields.get('薄弱点')||'';
+ if(note.length>500)throw Error('薄弱点请控制在 500 字内。');
+ return {date,list,meaning:score('词义'),spell:score('拼写'),first:score('自然拼读'),after:score('纠正后'),note,pronunciation:null};
+}
+function imported(){
+ const box=$('external');box.replaceChildren();
+ for(const r of state.imports){
+  const d=add('details','','',box);
+  add('summary',r.date+' · 语音学习 · '+r.list.length+' 项','',d);
+  add('pre',recordText(r),'',d);
+  button('复制完整报告',async e=>{e.target.textContent=await copyText(recordText(r))?'已复制':'请手动选择上方报告复制'},d);
+ }
+}
+const entry=$('entry'),message=$('importInfo');
+$('sample').onclick=()=>{entry.value=recordText({date:dayAt(),list:[],meaning:'未测',spell:'未测',first:'未测',after:'未测',note:''});entry.focus()};
+$('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ if(f.size>16000){message.textContent='请选择小于 16 KB 的文本文件。';return}
+ try{entry.value=await f.text();message.textContent='请核对内容，再点确认导入。'}
+ catch{message.textContent='读取失败，请直接粘贴文字。'}
+};
+$('importBtn').onclick=()=>{
+ try{
+  const r=parseRecord(entry.value);
+  const identity=v=>[v.date,[...v.list].sort().join(','),v.meaning,v.spell,v.first,v.after].join('|');
+  if(state.imports.some(v=>identity(v)===identity(r)))throw Error('这份记录已导入，无需重复登记。');
+  const disk=JSON.parse(localStorage.getItem(key)||'null');
+  if(disk&&JSON.stringify(disk)!==savedSnapshot)throw Error('学习记录已在其他页面更新，请刷新再导入。');
+  const next=JSON.parse(JSON.stringify(state));
+  next.imports.push(r);next.imports.sort((a,b)=>b.date.localeCompare(a.date));
+  for(const w of r.list){
+   if(!next.learned.includes(w))next.learned.push(w);
+   if(!next.dates[w]||next.dates[w]<r.date)next.dates[w]=r.date;
+  }
+  localStorage.setItem(key,JSON.stringify(next));savedSnapshot=JSON.stringify(next);state=next;
+  message.textContent='已导入 '+r.date+' 的 '+r.list.length+' 项。发音准确度尚未验证。';
+  imported();study();$('reviewPlan').open=true;
+ }catch(e){message.textContent=e instanceof SyntaxError?'原记录读取失败，未写入。':e.message}
+};
+
 function study(){
  stop();round=null;stage.replaceChildren();
  const sel=add('select','','typed');sel.setAttribute('aria-label','选择单词');
@@ -575,16 +714,21 @@ function study(){
  sel.selectedIndex=pos;
  function go(i){pos=(i+25)%25;state.current=words[pos].w;save();study()}
  sel.onchange=()=>go(sel.selectedIndex);
- const x=words[pos];teach(x);
+ const x=words[pos];
+ add('div',state.learned.includes(x.w)?'复习 · 先回想，再听发音':'预习与学习 · 看词义，听完整发音，再分段听','question-tags');
+ teach(x);
+ if(state.learned.includes(x.w)&&dueWords().includes(x)&&state.reviewed[x.w]!==dayAt()){
+  button('今天已复习',()=>{state.reviewed[x.w]=dayAt();save();study()},stage,'rand-btn secondary wide');
+ }
  const marked=state.learned.includes(x.w);
  button(marked?'✓ 已学习 · 点此撤销':'标记已学习',()=>{
   if(marked){
-   state.learned=state.learned.filter(w=>w!==x.w);
+   state.learned=state.learned.filter(w=>w!==x.w);delete state.dates[x.w];delete state.reviewed[x.w];
    if(state.active){
     state.active.queue=state.active.queue.filter((q,i)=>i<state.active.rows.length||q.x.w!==x.w);
     if(state.active.rows.length===state.active.queue.length)archive(state.active);
    }
-  }else state.learned.push(x.w);
+  }else {state.learned.push(x.w);state.dates[x.w]=dayAt()}
   save();study();
  },stage,marked?'rand-btn secondary wide':'rand-btn wide');
  const nav=add('div','','row-controls');
@@ -596,8 +740,9 @@ function study(){
  stats();
 }
 function stats(){
+ daily();$('tomorrow').replaceChildren();recap($('tomorrow'));
  const list=known();
- const due=list.filter(x=>['meaning','spell','listen','dict'].some(m=>state.skills[x.w+'|'+m]?.review));
+ const due=dueWords();
  $('stats').textContent='已学习 '+list.length+' / 25 · 待复习 '+due.length+' 词';
  $('quiz').disabled=!list.length||!!round;
  $('quiz').textContent=round?'测验中':state.active?'继续测验':'开始测验';
@@ -609,9 +754,10 @@ function plan(){
  if(pool.length>1)modes.push('meaning');
  if(!$('silent').checked){modes.push('dict');if(pool.length>1)modes.push('listen')}
  const candidates=mix(pool.flatMap(x=>modes.map(m=>({x,m,id:x.w+'|'+m}))));
+ const priority=new Set(dueWords().map(x=>x.w));
  const score=q=>{
   const s=state.skills[q.id];
-  return s?.review? -10000+(s.last||0):s?.tries? s.last+1:0;
+  return s?.review? -10000+(s.last||0):priority.has(q.x.w)?-50:(s?.tries?s.last+1:0);
  };
  const queue=[];
  while(queue.length<8&&candidates.length){
@@ -624,7 +770,7 @@ function plan(){
 function archive(r){
  delete state.active;
  if(r.rows.length){
-  state.reports.unshift({at:new Date().toLocaleString('zh-CN',{timeZone:'Asia/Singapore'}),rows:r.rows});
+  state.reports.unshift({day:dayAt(),at:new Date().toLocaleString('zh-CN',{timeZone:'Asia/Singapore'}),rows:r.rows});
   state.reports.length=Math.min(20,state.reports.length);historyList();
  }
 }
@@ -652,6 +798,7 @@ function draw(){
   const ok=raw===null?null:normalize(raw)===normalize(target);
   if(ok!==null){
    const s=state.skills[q.id]??={};
+   if(ok&&!q.retry)state.reviewed[x.w]=dayAt();
    s.tries=(s.tries||0)+1;s.last=state.round;s.word=x.w;
    if(!ok){
     s.errors=(s.errors||0)+1;s.review=true;s.streak=0;
@@ -661,7 +808,7 @@ function draw(){
     if(s.streak>=2)s.review=false;
    }
   }
-  round.rows.push({w:x.w,m,raw,target,ok,explanation:(q.retry?'复测 · ':'')+x.zh+' · '+x.hint});
+  round.rows.push({retry:!!q.retry,w:x.w,m,raw,target,ok,explanation:(q.retry?'复测 · ':'')+x.zh+' · '+x.hint});
   const done=round.rows.length===round.queue.length;
   if(done)archive(round);
   save();stage.replaceChildren();
@@ -698,12 +845,12 @@ function reportView(r,parent){
 }
 function historyList(){
  const list=$('records');list.replaceChildren();
- if(!state.reports.length)add('p','还没有完成的测验。','tiny',list);
+ if(!state.reports.length)add('p','还没有完成的网站测验。','tiny',list);
  for(const r of state.reports){const d=add('details','','',list);add('summary',summary(r),'',d);reportView(r,d)}
 }
 function finish(r){
  round=null;stage.replaceChildren();stats();$('silent').disabled=false;$('quiz').textContent='再测一轮';
- add('h2','本轮完成');add('strong',summary(r));reportView(r,stage);
+ add('h2','本轮完成');add('strong',summary(r));recap(stage);reportView(r,stage);
 }
 $('study').onclick=study;
 $('silent').onchange=()=>{state.silent=$('silent').checked;save()};
@@ -722,12 +869,15 @@ if(state.previousDraft?.rows?.length){
  add('summary','旧版未完成测验 · 已作答部分','',d);
  reportView({at:'未完成',rows:state.previousDraft.rows},d);
 }
-historyList();study();
+imported();historyList();
+const first=dueWords()[0]||words.find(x=>!state.learned.includes(x.w));
+if(first&&state.visitDay&&state.visitDay!==dayAt()){pos=words.indexOf(first);state.current=first.w}
+state.visitDay=dayAt();study();
 const clockKey=key+'-time';
 let clock=readStore(clockKey,{}),lastTick=Date.now(),activity=lastTick;
 function tick(){
  const now=Date.now(),day=new Date().toLocaleDateString('sv-SE');
- if(clock.day!==day)clock={day,used:0};
+ if(clock.day!==day){clock={day,used:0};stats()}
  if(!document.hidden&&now-activity<60000&&clock.used<1800000){
   clock.used+=Math.max(0,Math.min(1500,now-lastTick));
   writeStore(clockKey,clock);

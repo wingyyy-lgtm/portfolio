@@ -60,9 +60,13 @@
 .voices iframe{display:block;width:100%;border:0;background:white;border-radius:10px}
 .importLink{border:0;padding:4px;background:none;color:#174fb9;text-decoration:underline;cursor:pointer;font:inherit}
 #daily strong{display:block;margin-top:9px}
+#newWords{width:100%;font:inherit}
+#batch{margin:10px 0;font-size:14px;color:#184683}
+#batch summary{font-weight:650}
+#daily .wordLinks button,#stage .sound-text{overflow-wrap:anywhere}
 </style></head><body><main><div style="font-size:12px;letter-spacing:.14em;font-weight:850;color:#5d718f">ENGLISH LAB · LISTENING</div><h1>Hi</h1><p class="sub">先听、再看、跟着拼。一次学一个词就好。</p>
 <section class="card" id="course">
-<div class="adaptive-head"><strong>第一课 · 身体部位与日常用语</strong><span class="tiny">25 项</span></div>
+<div class="adaptive-head"><strong>第一课 · 身体部位与日常用语</strong><span class="tiny" id="wordCount">课内 25 项</span></div>
 <p class="tiny" id="stats"></p>
 <div class="tiny" id="timer"></div>
 <details id="imports"><summary>导入 ChatGPT 语音学习记录</summary>
@@ -71,6 +75,11 @@
 <textarea class="typed" id="entry" rows="8" maxlength="4000" aria-label="语音学习记录" placeholder="日期：年-月-日&#10;已学：用英文逗号分隔&#10;词义：正确数/总题数"></textarea>
 <div class="row-controls"><button class="rand-btn secondary" id="sample">填写模板</button><button class="rand-btn" id="importBtn">确认导入</button></div>
 <p id="importInfo" role="status" class="tiny"></p></details>
+<details id="batch"><summary>＋ 批量添加预习词或已学词</summary>
+<p class="tiny">课内词用逗号分隔。课外词每行写英文和中文，如 apple 苹果。只保存到当前浏览器，已有词会保留。</p>
+<textarea class="typed" rows="3" id="newWords" aria-label="批量单词" maxlength="2500" placeholder="body, face, mouth&#10;apple 苹果"></textarea>
+<div class="row-controls"><button id="addPreview" class="rand-btn secondary">加入预习</button><button id="addKnown" class="rand-btn">已学过，加入测验</button></div>
+<div id="batchInfo" class="tiny" role="status"></div></details>
 <div id="practice">
 <div id="daily"></div>
 <div class="row-controls"><button class="rand-btn secondary" id="study">学习单词</button><button class="rand-btn secondary" id="quiz">开始测验</button></div>
@@ -538,7 +547,7 @@ if(state.active?.version!==2 && state.active){
  state.previousDraft=state.active;
  delete state.active;
 }
-pos=Math.max(0,words.findIndex(x=>x.w===state.current));
+
 const player=new Audio();
 function stop(){
  haltMic?.();haltReplay?.();closeExample?.();
@@ -731,6 +740,11 @@ function pronunciation(x){
 }
 
 function teach(x){
+ if(x.extra){
+  add('div',x.w,'sound-text');add('div',x.zh,'translation');
+  add('p','自添词 · 可练词义和拼写。暂无站内录音，外部示范以查询结果为准。','tiny');
+  voices(x);pronunciation(x);return;
+ }
  const [l,a,m,b,p,n]=sounds[x.w];
  add('div',x.w,'sound-text');add('div',x.zh,'translation');
  voices(x);
@@ -764,6 +778,82 @@ const dayAt=(offset=0)=>{
 state.imports??=[];
 state.dates??={};
 state.reviewed??={};
+state.extra??=[];
+state.upcoming??=[];
+state.groups??={};
+state.batchNo??=0;
+words.push(...state.extra);
+pos=Math.max(0,words.findIndex(x=>x.w===state.current));
+function batchId(date){
+ return date+'#'+String(++state.batchNo).padStart(8,'0');
+}
+for(const record of [...state.imports].reverse()){
+ const missing=record.list.filter(w=>state.learned.includes(w)&&!state.groups[w]);
+ if(missing.length){
+  const id=batchId(record.date);
+  missing.forEach(w=>state.groups[w]=id);
+ }
+}
+for(const w of state.learned)state.groups[w]??=(state.dates[w]||'0000-00-00')+'#00000000';
+function batches(){
+ const buckets=new Map();
+ for(const x of known()){
+  const id=state.groups[x.w];
+  if(!buckets.has(id))buckets.set(id,[]);
+  buckets.get(id).push(x);
+ }
+ return [...buckets].sort(([a],[b])=>b.localeCompare(a));
+}
+function learnBatch(next,list,date){
+ const fresh=list.filter(w=>!next.learned.includes(w));
+ if(fresh.length){
+  const id=date+'#'+String(++next.batchNo).padStart(8,'0');
+  for(const w of fresh){
+   next.learned.push(w);next.groups[w]=id;next.dates[w]=date;
+  }
+ }
+ next.upcoming=next.upcoming.filter(w=>!list.includes(w));
+ return fresh.length;
+}
+function upcoming(){
+ const unseen=words.filter(x=>!state.learned.includes(x.w));
+ const first=state.upcoming.map(w=>unseen.find(x=>x.w===w)).filter(Boolean);
+ return [...first,...unseen.filter(x=>!first.includes(x))].slice(0,5);
+}
+function addBatch(mark){
+ const input=$('newWords'),msg=$('batchInfo');
+ try{
+  const items=new Map();
+  for(const raw of input.value.split(/[\n,，、;；]+/)){
+   if(!raw.trim())continue;
+   const match=raw.trim().match(/^([a-zA-Z]+(?:[ '-][a-zA-Z]+)*)(?:\s*(?:[=：:|]|\s)\s*(.+))?$/);
+   if(!match)throw Error('每行写一个英文词，后面可加中文，如 apple 苹果。');
+   const w=match[1].toLowerCase(),zh=match[2]?.trim();
+   if(w in Object.prototype||w.length>60)throw Error('请检查 '+w+' 的拼写。');
+   const existing=words.find(x=>x.w===w)||items.get(w);
+   if(!existing&&(!zh||!/[\u3400-\u9fff]/.test(zh)))throw Error(w+' 是课外词，请补充中文意思。');
+   items.set(w,existing||{w,zh,extra:true,hint:'自添词 · 对照词义，再复习拼写。'});
+  }
+  if(!items.size)throw Error('请先输入单词。');
+  const disk=localStorage.getItem(key);
+  if(disk&&JSON.stringify(JSON.parse(disk))!==savedSnapshot)throw Error('其他页面已更改记录，请先刷新。');
+  const next=JSON.parse(JSON.stringify(state));
+  const extra=[...items.values()].filter(x=>!words.includes(x));
+  next.extra.push(...extra);
+  const list=[...items.keys()].filter(w=>!next.learned.includes(w));
+  if(!list.length)throw Error('这些词已在累计已学清单里，无需重复添加。');
+  if(mark)learnBatch(next,list,dayAt());
+  else next.upcoming=[...new Set([...list,...next.upcoming])];
+  localStorage.setItem(key,JSON.stringify(next));savedSnapshot=JSON.stringify(next);
+  words.push(...extra);state=next;
+  if(!mark){pos=words.findIndex(x=>x.w===list[0]);state.current=list[0]}
+  study();save();input.value='';
+  msg.textContent=mark?'新增已学 '+list.length+' 个，累计 '+known().length+' 个。':'已排入预习，学过后再加入测验。';
+ }catch(e){msg.textContent=e.message}
+}
+$('addPreview').onclick=()=>addBatch(false);
+$('addKnown').onclick=()=>addBatch(true);
+
 const modesAll=['meaning','spell','dict','listen'];
 function needs(x){return modesAll.some(m=>state.skills[x.w+'|'+m]?.review)}
 function dueWords(){
@@ -780,11 +870,13 @@ function wordLinks(group,parent){
  for(const x of group)button(x.w+ (needs(x)?' · 错题或待练':''),()=>showWord(x),row);
 }
 function previewWords(panel){
- const targets=words.filter(x=>!state.learned.includes(x.w)).slice(0,5);
+ const targets=upcoming();
  if(!targets.length)return;
  add('strong','下一组预习 · 自选学习','',panel);
  add('div','点词听发音，标记已学习后自动加入测验。','tiny',panel);
- wordLinks(targets,panel);
+ const row=add('div','','wordLinks',panel);
+ for(const x of targets)button(x.w+' · '+x.zh,()=>showWord(x),row);
+ if(state.upcoming.length>5)add('div','另有 '+(state.upcoming.length-5)+' 个排队预习，学完会自动补上。','tiny',panel);
 }
 function daily(){
  const panel=$('daily');panel.replaceChildren();
@@ -802,6 +894,16 @@ function daily(){
  if(names.length){
   add('strong',(active?'继续测验':'本轮测验')+' · '+names.length+' 个词','',panel);
   add('div',names.join('、'),'tiny',panel);
+ }
+ const groups=batches();
+ if(groups.length){
+  const history=add('details','','',panel);
+  add('summary','累计已学 '+known().length+' 个 · 查看各批单词','',history);
+  groups.forEach(([id,group],i)=>{
+   add('strong',( ['最近一次','上一次','上上次'][i]||'更早')+' · '+(id.startsWith('0000')?'日期未知':id.split('#')[0]),'',history);
+   wordLinks(group,history);
+  });
+  if(groups.length>1)add('div','新词和前两批旧词穿插练习，错题优先。每轮最多 8 道基础题。','tiny',panel);
  }
  const last=state.imports[0];
  add('div',last?'最近导入 '+last.date+' · '+last.list.join('、'):'此浏览器尚未导入学习记录。','tiny',panel);
@@ -853,7 +955,7 @@ function parseRecord(text){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||date>dayAt())throw Error('请填写有效的学习日期，不能晚于今天。');
  const tokens=(fields.get('已学')||'').toLowerCase().split(/[,，、]/).map(w=>w.trim().replace(/\s+/g,' '));
  const list=[...new Set(tokens)];
- if(list.some(w=>!words.some(x=>x.w===w)))throw Error('已学栏请只填第一课英文词或短语，用逗号分隔。');
+ if(list.some(w=>!words.some(x=>x.w===w)))throw Error('请先在批量添加里补充课外词和中文释义，再导入记录。');
  function score(k){
   const v=(fields.get(k)||'').replace(/\s/g,'');
   if(!v||v==='未测')return '未测';
@@ -902,8 +1004,8 @@ $('importBtn').onclick=()=>{
   const next=JSON.parse(JSON.stringify(state));
   if(!duplicate)next.imports.push(r);
   next.imports.sort((a,b)=>b.date.localeCompare(a.date));
+  learnBatch(next,r.list,r.date);
   for(const w of r.list){
-   if(!next.learned.includes(w))next.learned.push(w);
    if(!next.dates[w]||next.dates[w]<r.date)next.dates[w]=r.date;
   }
   localStorage.setItem(key,JSON.stringify(next));savedSnapshot=JSON.stringify(next);state=next;
@@ -932,7 +1034,7 @@ function study(){
  const sel=add('select','','typed');sel.setAttribute('aria-label','选择单词');
  words.forEach((x,i)=>add('option',(i+1)+' · '+x.w+(state.learned.includes(x.w)?'  ✓':''),'',sel));
  sel.autocomplete='off';sel.selectedIndex=pos;
- function go(i){pos=(i+25)%25;state.current=words[pos].w;save();study()}
+ function go(i){pos=(i+words.length)%words.length;state.current=words[pos].w;save();study()}
  sel.onchange=()=>go(sel.selectedIndex);
  const x=words[pos];
  add('div',state.learned.includes(x.w)?'复习 · 先回想，再听发音':'预习与学习 · 看词义，听完整发音，再分段听','question-tags');
@@ -943,14 +1045,20 @@ function study(){
  const marked=state.learned.includes(x.w);
  button(marked?'✓ 已学习 · 点此撤销':'标记已学习',()=>{
   if(marked){
-   state.learned=state.learned.filter(w=>w!==x.w);delete state.dates[x.w];delete state.reviewed[x.w];
+   state.learned=state.learned.filter(w=>w!==x.w);delete state.dates[x.w];delete state.reviewed[x.w];delete state.groups[x.w];
    if(state.active){
     const count=known().length;
     state.active.queue=state.active.queue.filter((q,i)=>i<state.active.rows.length||
      (q.x.w!==x.w&&(count>1||!['meaning','listen'].includes(q.m))));
     if(state.active.rows.length===state.active.queue.length)archive(state.active);
    }
-  }else {state.learned.push(x.w);state.dates[x.w]=dayAt()}
+  }else {
+   const today=dayAt();
+   if(!state.manualBatch?.startsWith(today+'#')||state.manualBatch!==batches()[0]?.[0])state.manualBatch=batchId(today);
+   state.groups[x.w]=state.manualBatch;
+   state.learned.push(x.w);state.dates[x.w]=today;
+   state.upcoming=state.upcoming.filter(w=>w!==x.w);
+  }
   refreshQueue();save();study();
  },stage,marked?'rand-btn secondary wide':'rand-btn wide');
  const nav=add('div','','row-controls');
@@ -965,7 +1073,8 @@ function stats(){
  daily();$('tomorrow').replaceChildren();recap($('tomorrow'));
  const list=known();
  const due=dueWords();
- $('stats').textContent='已学习 '+list.length+' / 25 · 待复习 '+due.length+' 词';
+ $('wordCount').textContent='课内 25 项'+(state.extra.length?' · 自添 '+state.extra.length+' 项':'');
+ $('stats').textContent='已学习 '+list.length+' / '+words.length+' · 待复习 '+due.length+' 词';
  $('quiz').disabled=!list.length||!!round;
  $('quiz').textContent=round?'测验中':state.active?'继续测验':'开始测验';
  $('silent').disabled=!!state.active;
@@ -981,15 +1090,25 @@ function plan(prefix=[]){
  if(!prefix.length&&planned?.signature===signature)return planned.queue.slice();
  const queue=prefix.filter(q=>!q.retry);
  const taken=new Set(queue.map(q=>q.id));
- const candidates=mix(pool.flatMap(x=>modes.map(m=>({x,m,id:x.w+'|'+m})))).filter(q=>!taken.has(q.id));
- const recent=dayAt(-1);
+ const candidates=mix(pool.flatMap(x=>modes.map(m=>({x,m,id:x.w+'|'+m})))).filter(q=>
+  !taken.has(q.id)&&(!q.x.extra||['spell','meaning'].includes(q.m))&&
+  (q.m!=='meaning'||pool.some(x=>x.zh!==q.x.zh)));
+ const groups=batches().map(([id])=>id);
+ const previous=new Set(groups.slice(1,3));
+ const latest=groups[0];
+ const lastSeen=new Map(pool.map(x=>[x.w,Math.max(...modes.map(m=>state.skills[x.w+'|'+m]?.last||0))]));
+
  function rank(q){
   const s=state.skills[q.id];
   const last=s?.last||0;
   const count=queue.filter(v=>v.x.w===q.x.w).length;
-  const seen=modes.some(m=>state.skills[q.x.w+'|'+m]?.tries);
-  const priority=!seen&&state.dates[q.x.w]>=recent?0:s?.review?1:due.has(q.x.w)?2:3;
-  return [count,priority,last,queue.filter(v=>v.m===q.m).length];
+  const id=state.groups[q.x.w],age=lastSeen.get(q.x.w);
+  const covered=queue.some(v=>state.groups[v.x.w]===id);
+  const newCount=queue.filter(v=>state.groups[v.x.w]===latest).length;
+  const priority=id===latest&&!age&&newCount<5?0:
+    previous.has(id)&&!covered?1:
+    s?.review?2:!age?3:due.has(q.x.w)?4:5;
+  return [count,priority,age,last,queue.filter(v=>v.m===q.m).length];
  }
  while(queue.length<8&&candidates.length){
   const ranks=new Map(candidates.map(q=>[q,rank(q)]));
@@ -1006,7 +1125,7 @@ function plan(prefix=[]){
 function refreshQueue(){
  const r=state.active;
  if(!r)return;
- const roster=known().map(x=>x.w).join('|');
+ const roster='mix2:'+known().map(x=>x.w).join('|');
  if(r.roster===roster&&r.day===dayAt())return;
  const prefix=r.queue.slice(0,r.rows.length);
  const retries=r.queue.slice(r.rows.length).filter(q=>q.retry);
@@ -1074,7 +1193,7 @@ function draw(){
   const b=button('提交',()=>{if(input.value.trim())submit(input.value)},controls,'rand-btn');b.disabled=!enabled;
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)b.click()};
  }else{
-  const options=mix(known().map(v=>m==='meaning'?v.zh:v.w).filter(v=>v!==target)).slice(0,3);
+  const options=mix([...new Set(known().map(v=>m==='meaning'?v.zh:v.w).filter(v=>v!==target))]).slice(0,3);
   for(const v of mix([...options,target]))button(v,()=>submit(v),controls,'').disabled=!enabled;
  }
 }
@@ -1107,7 +1226,7 @@ $('quiz').onclick=()=>{
  if(!known().length||round)return;
  if(!state.active){
   const queue=plan();state.round++;
-  state.active={version:2,queue,rows:[],day:dayAt(),roster:known().map(x=>x.w).join('|')};
+  state.active={version:2,queue,rows:[],day:dayAt(),roster:'mix2:'+known().map(x=>x.w).join('|')};
  }
  round=state.active;save();draw();
 };
@@ -1122,7 +1241,7 @@ if(state.previousDraft?.rows?.length){
  reportView({at:'未完成',rows:state.previousDraft.rows},d);
 }
 imported();historyList();
-const first=dueWords()[0]||words.find(x=>!state.learned.includes(x.w));
+const first=dueWords()[0]||upcoming()[0];
 if(first&&state.visitDay&&state.visitDay!==dayAt()){pos=words.indexOf(first);state.current=first.w}
 state.visitDay=dayAt();study();
 const clockKey=key+'-time';

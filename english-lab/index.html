@@ -64,6 +64,11 @@
 #batch{margin:10px 0;font-size:14px;color:#184683}
 #batch summary{font-weight:650}
 #daily .wordLinks button,#stage .sound-text{overflow-wrap:anywhere}
+#pickGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:10px 0}
+#pickGrid label{display:flex;align-items:center;gap:6px;border-radius:9px;padding:8px;background:#edf3ff;min-height:44px;overflow-wrap:anywhere;font-size:14px}
+#pickGrid input{width:18px;height:18px;flex:none;margin:0}
+#quiz:not(:disabled){background:#165bea;color:white}
+#starter{margin:10px 0}
 </style></head><body><main><div style="font-size:12px;letter-spacing:.14em;font-weight:850;color:#5d718f">ENGLISH LAB · LISTENING</div><h1>Hi</h1><p class="sub">先听、再看、跟着拼。一次学一个词就好。</p>
 <section class="card" id="course">
 <div class="adaptive-head"><strong>第一课 · 身体部位与日常用语</strong><span class="tiny" id="wordCount">课内 25 项</span></div>
@@ -74,6 +79,7 @@
 <input type="file" id="file" accept=".txt,text/plain" aria-label="选择学习记录">
 <textarea class="typed" id="entry" rows="8" maxlength="4000" aria-label="语音学习记录" placeholder="日期：年-月-日&#10;已学：用英文逗号分隔&#10;词义：正确数/总题数"></textarea>
 <div class="row-controls"><button class="rand-btn secondary" id="sample">填写模板</button><button class="rand-btn" id="importBtn">确认导入</button></div>
+<button id="importStart" class="rand-btn wide">确认导入并开始测验</button>
 <p id="importInfo" role="status" class="tiny"></p></details>
 <details id="batch"><summary>＋ 批量添加预习词或已学词</summary>
 <p class="tiny">课内词用逗号分隔。课外词每行写英文和中文，如 apple 苹果。只保存到当前浏览器，已有词会保留。</p>
@@ -83,6 +89,14 @@
 <div id="practice">
 <div id="daily"></div>
 <div class="row-controls"><button class="rand-btn secondary" id="study">学习单词</button><button class="rand-btn secondary" id="quiz">开始测验</button></div>
+<div id="starter" hidden>
+<strong>这个浏览器还没有已学词</strong>
+<p class="tiny">勾选你已学过的词，或导入已有记录。未学过的词不会出题。</p>
+<button class="rand-btn secondary wide" id="openImport">导入已有学习记录</button>
+<div id="pickGrid"></div>
+<button class="rand-btn wide" id="startPicked" disabled>请先选择已学词</button>
+<button class="rand-btn secondary wide" id="backLearn">先去学习</button>
+</div>
 <div id="stage"></div>
 <p class="tiny" id="guide"></p>
 <label class="tiny"><input type="checkbox" id="silent" checked> 自习室模式 · 测验只考词义与拼写</label>
@@ -993,12 +1007,15 @@ $('file').onchange=async e=>{
  try{entry.value=await f.text();message.textContent='请核对内容，再点确认导入。'}
  catch{message.textContent='读取失败，请直接粘贴文字。'}
 };
-$('importBtn').onclick=()=>{
+function importStudy(start=false){
  try{
   const r=parseRecord(entry.value);
   const identity=v=>[v.date,[...v.list].sort().join(','),v.meaning,v.spell,v.first,v.after].join('|');
   const duplicate=state.imports.some(v=>identity(v)===identity(r));
-  if(duplicate&&r.list.every(w=>state.learned.includes(w)))throw Error('这份记录已导入，无需重复登记。');
+  if(duplicate&&r.list.every(w=>state.learned.includes(w))){
+   if(start)return startQuiz();
+   throw Error('这份记录已导入，无需重复登记。');
+  }
   const disk=JSON.parse(localStorage.getItem(key)||'null');
   if(disk&&JSON.stringify(disk)!==savedSnapshot)throw Error('学习记录已在其他页面更新，请刷新再导入。');
   const next=JSON.parse(JSON.stringify(state));
@@ -1011,9 +1028,12 @@ $('importBtn').onclick=()=>{
   localStorage.setItem(key,JSON.stringify(next));savedSnapshot=JSON.stringify(next);state=next;
   message.textContent='已导入 '+r.date+' 的 '+r.list.length+' 项，合计已学 '+known().length+' 项。发音准确度尚未验证。';
   imported();study();if(state.active)save();$('reviewPlan').open=true;
+  if(start)startQuiz();
  }catch(e){message.textContent=e instanceof SyntaxError?'原记录读取失败，未写入。':e.message}
 };
 
+$('importBtn').onclick=()=>importStudy();
+$('importStart').onclick=()=>importStudy(true);
 // Keep transferred records in the URL fragment, never in a server request.
 function importLink(){
  if(!location.hash.startsWith('#record='))return;
@@ -1030,7 +1050,7 @@ function importLink(){
 }
 importLink();
 function study(){
- resetVoice();round=null;refreshQueue();stage.replaceChildren();
+ closeStarter();resetVoice();round=null;refreshQueue();stage.replaceChildren();
  const sel=add('select','','typed');sel.setAttribute('aria-label','选择单词');
  words.forEach((x,i)=>add('option',(i+1)+' · '+x.w+(state.learned.includes(x.w)?'  ✓':''),'',sel));
  sel.autocomplete='off';sel.selectedIndex=pos;
@@ -1075,9 +1095,10 @@ function stats(){
  const due=dueWords();
  $('wordCount').textContent='课内 25 项'+(state.extra.length?' · 自添 '+state.extra.length+' 项':'');
  $('stats').textContent='已学习 '+list.length+' / '+words.length+' · 待复习 '+due.length+' 词';
- $('quiz').disabled=!list.length||!!round;
+ $('quiz').disabled=!!round;
  $('quiz').textContent=round?'测验中':state.active?'继续测验':'开始测验';
  $('silent').disabled=!!state.active;
+ $('importStart').hidden=!!round||$('practice').hidden;
  $('guide').textContent=!list.length?'学完一个词，点「标记已学习」即可测验。':list.length===1?'只测已学的词。学到两个词后开放选择题。':'只测已学习的词，每轮最多 8 道基础题，另加最多 2 道复测。';
 }
 let planned=null;
@@ -1222,13 +1243,50 @@ function finish(r){
 }
 $('study').onclick=study;
 $('silent').onchange=()=>{state.silent=$('silent').checked;save()};
-$('quiz').onclick=()=>{
- if(!known().length||round)return;
+function closeStarter(){
+ $('starter').hidden=true;stage.hidden=false;
+}
+function openStarter(){
+ stop();
+ const grid=$('pickGrid'),confirm=$('startPicked');
+ const chosen=()=>[...grid.querySelectorAll('input:checked')].map(c=>c.value);
+ if($('starter').hidden){
+  grid.replaceChildren();
+  for(const x of words){
+   const label=add('label','','',grid);
+   const c=add('input','','',label);c.type='checkbox';c.value=x.w;
+   add('span',x.w+' · '+x.zh,'',label);
+  }
+  grid.onchange=()=>{
+   const n=chosen().length;confirm.disabled=!n;
+   confirm.textContent=n?'确认已学 '+n+' 个词并开始测验':'请先选择已学词';
+  };
+  grid.onchange();
+ }
+ $('starter').hidden=false;stage.hidden=true;
+ $('starter').scrollIntoView({block:'start'});
+ confirm.onclick=()=>{
+  const list=chosen();if(!list.length)return;
+  learnBatch(state,list,dayAt());save();startQuiz();
+ };
+}
+$('openImport').onclick=()=>{
+ $('imports').open=true;$('imports').scrollIntoView({block:'start'});
+};
+$('backLearn').onclick=()=>{study();stage.scrollIntoView({block:'start'})};
+$('quiz').onclick=startQuiz;
+function startQuiz(){
+ if(round||$('practice').hidden)return;
+ if(!known().length){
+  if(entry.value.trim()&&$('imports').open)return $('openImport').click();
+  return openStarter();
+ }
+ closeStarter();$('imports').open=false;$('batch').open=false;
  if(!state.active){
   const queue=plan();state.round++;
   state.active={version:2,queue,rows:[],day:dayAt(),roster:'mix2:'+known().map(x=>x.w).join('|')};
  }
- round=state.active;save();draw();
+ round=state.active;save();draw();stage.scrollIntoView({block:"start"});
 };
 $('silent').checked=state.silent??true;
 $('past').append($('adHistory'),$('historyList'));
@@ -1258,6 +1316,7 @@ function tick(){
  $('timer').textContent=expired?'今天已练习 30 分钟，进度已保留。明天继续。':'今天已练 '+Math.floor(clock.used/60000)+' / 30 分钟 · 随时可停';
  if(expired)stop();
  $('practice').hidden=expired;
+ $('importStart').hidden=expired||!!round;
 }
 for(const ev of ['pointerdown','keydown','scroll'])document.addEventListener(ev,()=>{activity=Date.now()});
 document.addEventListener('visibilitychange',()=>{lastTick=Date.now();if(document.hidden)stop();tick()});

@@ -58,6 +58,8 @@
 .voices button{background:#17645c;color:white}
 .voices a:hover,.voices button:hover{text-decoration:underline}
 .voices iframe{display:block;width:100%;border:0;background:white;border-radius:10px}
+.importLink{border:0;padding:4px;background:none;color:#174fb9;text-decoration:underline;cursor:pointer;font:inherit}
+#daily strong{display:block;margin-top:9px}
 </style></head><body><main><div style="font-size:12px;letter-spacing:.14em;font-weight:850;color:#5d718f">ENGLISH LAB · LISTENING</div><h1>Hi</h1><p class="sub">先听、再看、跟着拼。一次学一个词就好。</p>
 <section class="card" id="course">
 <div class="adaptive-head"><strong>第一课 · 身体部位与日常用语</strong><span class="tiny">25 项</span></div>
@@ -777,20 +779,41 @@ function wordLinks(group,parent){
  const row=add('div','','wordLinks',parent);
  for(const x of group)button(x.w+ (needs(x)?' · 错题或待练':''),()=>showWord(x),row);
 }
+function previewWords(panel){
+ const targets=words.filter(x=>!state.learned.includes(x.w)).slice(0,5);
+ if(!targets.length)return;
+ add('strong','下一组预习 · 自选学习','',panel);
+ add('div','点词听发音，标记已学习后自动加入测验。','tiny',panel);
+ wordLinks(targets,panel);
+}
 function daily(){
- const panel=$('daily');panel.replaceChildren();panel.hidden=!!round;
- if(round)return;
- const due=dueWords();
- add('strong','先复习','',panel);
- if(due.length)wordLinks(due,panel);
- else add('div','今天没有到期的词，可以直接预习。','tiny',panel);
- const targets=words.filter(x=>!state.learned.includes(x.w)).slice(0,3);
- if(targets.length){
-  add('strong','接下来预习 · 自选一个','',panel);
-  wordLinks(targets,panel);
+ const panel=$('daily');panel.replaceChildren();
+ if(round){
+  const details=add('details','','',panel);
+  add('summary','暂停测验去预习 · 已提交的答案会保留','',details);
+  previewWords(details);
+  if(!details.querySelector('button'))details.remove();
+  return;
  }
- const last=state.imports.find(r=>r.note&&dayAt(-1)<=r.date);
- if(last)add('div','拼读提醒 · '+last.note,'tiny',panel);
+ const due=dueWords();
+ const active=state.active;
+ const queue=active?.queue||plan();
+ const names=[...new Set(queue.map(q=>q.x.w))];
+ if(names.length){
+  add('strong',(active?'继续测验':'本轮测验')+' · '+names.length+' 个词','',panel);
+  add('div',names.join('、'),'tiny',panel);
+ }
+ const last=state.imports[0];
+ add('div',last?'最近导入 '+last.date+' · '+last.list.join('、'):'此浏览器尚未导入学习记录。','tiny',panel);
+ const hint=add('div','记录只保存在此浏览器，换设备需重新导入。','tiny',panel);
+ button('补充已学记录',()=>{$('imports').open=true;entry.focus()},hint,'importLink');
+ if(due.length){
+  add('strong','先复习','',panel);
+  wordLinks(due,panel);
+ }
+ previewWords(panel);
+ for(const r of state.imports.filter(r=>r.note&&dayAt(-1)<=r.date))
+  add('div','拼读提醒 · '+r.note,'tiny',panel);
 }
 function recap(parent){
  const errors=known().filter(needs),today=known().filter(x=>state.dates[x.w]===dayAt()&&!needs(x));
@@ -848,6 +871,15 @@ function imported(){
   const d=add('details','','',box);
   add('summary',r.date+' · 语音学习 · '+r.list.length+' 项','',d);
   add('pre',recordText(r),'',d);
+  button('复制跨设备导入链接',async e=>{
+   const b=e.currentTarget;
+   const token=btoa(String.fromCharCode(...new TextEncoder().encode(recordText(r))))
+    .replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+   const link=location.origin+location.pathname+'#record='+token;
+   if(await copyText(link))b.textContent='已复制，粘贴到自己的另一台设备打开';
+   else {const field=add('textarea','','typed',d);field.value=link;field.select()}
+  },d);
+  add('p','链接含本条记录和成绩，请仅在自己的设备间传递。','tiny',d);
   button('复制完整报告',async e=>{e.target.textContent=await copyText(recordText(r))?'已复制':'请手动选择上方报告复制'},d);
  }
 }
@@ -863,26 +895,43 @@ $('importBtn').onclick=()=>{
  try{
   const r=parseRecord(entry.value);
   const identity=v=>[v.date,[...v.list].sort().join(','),v.meaning,v.spell,v.first,v.after].join('|');
-  if(state.imports.some(v=>identity(v)===identity(r)))throw Error('这份记录已导入，无需重复登记。');
+  const duplicate=state.imports.some(v=>identity(v)===identity(r));
+  if(duplicate&&r.list.every(w=>state.learned.includes(w)))throw Error('这份记录已导入，无需重复登记。');
   const disk=JSON.parse(localStorage.getItem(key)||'null');
   if(disk&&JSON.stringify(disk)!==savedSnapshot)throw Error('学习记录已在其他页面更新，请刷新再导入。');
   const next=JSON.parse(JSON.stringify(state));
-  next.imports.push(r);next.imports.sort((a,b)=>b.date.localeCompare(a.date));
+  if(!duplicate)next.imports.push(r);
+  next.imports.sort((a,b)=>b.date.localeCompare(a.date));
   for(const w of r.list){
    if(!next.learned.includes(w))next.learned.push(w);
    if(!next.dates[w]||next.dates[w]<r.date)next.dates[w]=r.date;
   }
   localStorage.setItem(key,JSON.stringify(next));savedSnapshot=JSON.stringify(next);state=next;
-  message.textContent='已导入 '+r.date+' 的 '+r.list.length+' 项。发音准确度尚未验证。';
-  imported();study();$('reviewPlan').open=true;
+  message.textContent='已导入 '+r.date+' 的 '+r.list.length+' 项，合计已学 '+known().length+' 项。发音准确度尚未验证。';
+  imported();study();if(state.active)save();$('reviewPlan').open=true;
  }catch(e){message.textContent=e instanceof SyntaxError?'原记录读取失败，未写入。':e.message}
 };
 
+// Keep transferred records in the URL fragment, never in a server request.
+function importLink(){
+ if(!location.hash.startsWith('#record='))return;
+ const token=location.hash.slice(8);
+ history.replaceState(null,'',location.pathname+location.search);
+ $('imports').open=true;
+ try{
+  if(token.length>16000||!/^[A-Za-z0-9_-]+$/.test(token))throw Error();
+  const bytes=Uint8Array.from(atob(token.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+  const r=parseRecord(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  entry.value=recordText(r);
+  message.textContent='请核对 '+r.date+' 的 '+r.list.length+' 个词。确认后合并到本浏览器，保留已有成绩和已答题目。';
+ }catch{message.textContent='链接内容不完整，请重新打开完整链接或粘贴学习记录。'}
+}
+importLink();
 function study(){
- resetVoice();round=null;stage.replaceChildren();
+ resetVoice();round=null;refreshQueue();stage.replaceChildren();
  const sel=add('select','','typed');sel.setAttribute('aria-label','选择单词');
  words.forEach((x,i)=>add('option',(i+1)+' · '+x.w+(state.learned.includes(x.w)?'  ✓':''),'',sel));
- sel.selectedIndex=pos;
+ sel.autocomplete='off';sel.selectedIndex=pos;
  function go(i){pos=(i+25)%25;state.current=words[pos].w;save();study()}
  sel.onchange=()=>go(sel.selectedIndex);
  const x=words[pos];
@@ -902,7 +951,7 @@ function study(){
     if(state.active.rows.length===state.active.queue.length)archive(state.active);
    }
   }else {state.learned.push(x.w);state.dates[x.w]=dayAt()}
-  save();study();
+  refreshQueue();save();study();
  },stage,marked?'rand-btn secondary wide':'rand-btn wide');
  const nav=add('div','','row-controls');
  button('上一词',()=>go(pos-1),nav);button('下一词',()=>go(pos+1),nav);
@@ -922,23 +971,50 @@ function stats(){
  $('silent').disabled=!!state.active;
  $('guide').textContent=!list.length?'学完一个词，点「标记已学习」即可测验。':list.length===1?'只测已学的词。学到两个词后开放选择题。':'只测已学习的词，每轮最多 8 道基础题，另加最多 2 道复测。';
 }
-function plan(){
+let planned=null;
+function plan(prefix=[]){
  const pool=known(),modes=['spell'];
  if(pool.length>1)modes.push('meaning');
  if(!$('silent').checked){modes.push('dict');if(pool.length>1)modes.push('listen')}
- const candidates=mix(pool.flatMap(x=>modes.map(m=>({x,m,id:x.w+'|'+m}))));
- const priority=new Set(dueWords().map(x=>x.w));
- const score=q=>{
+ const due=new Set(dueWords().map(x=>x.w));
+ const signature=JSON.stringify([state.round,pool.map(x=>x.w),modes,[...due],state.skills,state.dates]);
+ if(!prefix.length&&planned?.signature===signature)return planned.queue.slice();
+ const queue=prefix.filter(q=>!q.retry);
+ const taken=new Set(queue.map(q=>q.id));
+ const candidates=mix(pool.flatMap(x=>modes.map(m=>({x,m,id:x.w+'|'+m})))).filter(q=>!taken.has(q.id));
+ const recent=dayAt(-1);
+ function rank(q){
   const s=state.skills[q.id];
-  return s?.review? -10000+(s.last||0):priority.has(q.x.w)?-50:(s?.tries?s.last+1:0);
- };
- const queue=[];
+  const last=s?.last||0;
+  const count=queue.filter(v=>v.x.w===q.x.w).length;
+  const seen=modes.some(m=>state.skills[q.x.w+'|'+m]?.tries);
+  const priority=!seen&&state.dates[q.x.w]>=recent?0:s?.review?1:due.has(q.x.w)?2:3;
+  return [count,priority,last,queue.filter(v=>v.m===q.m).length];
+ }
  while(queue.length<8&&candidates.length){
-  const cost=q=>score(q)+queue.filter(v=>v.m===q.m).length*2+queue.filter(v=>v.x.w===q.x.w).length*5;
-  candidates.sort((a,b)=>cost(a)-cost(b));
+  const ranks=new Map(candidates.map(q=>[q,rank(q)]));
+  candidates.sort((a,b)=>{
+   const A=ranks.get(a),B=ranks.get(b);
+   for(let i=0;i<A.length;i++)if(A[i]!==B[i])return A[i]-B[i];
+   return 0;
+  });
   queue.push(candidates.shift());
  }
+ if(!prefix.length)planned={signature,queue:queue.slice()};
  return queue;
+}
+function refreshQueue(){
+ const r=state.active;
+ if(!r)return;
+ const roster=known().map(x=>x.w).join('|');
+ if(r.roster===roster&&r.day===dayAt())return;
+ const prefix=r.queue.slice(0,r.rows.length);
+ const retries=r.queue.slice(r.rows.length).filter(q=>q.retry);
+ const remaining=plan(prefix).slice(prefix.filter(q=>!q.retry).length);
+ for(const q of retries)remaining.splice(Math.min(remaining.length,2),0,q);
+ r.queue=[...prefix,...remaining];
+ r.roster=roster;r.day=dayAt();
+ if(!remaining.length)archive(r);
 }
 function archive(r){
  delete state.active;
@@ -1029,7 +1105,10 @@ $('study').onclick=study;
 $('silent').onchange=()=>{state.silent=$('silent').checked;save()};
 $('quiz').onclick=()=>{
  if(!known().length||round)return;
- if(!state.active){state.round++;state.active={version:2,queue:plan(),rows:[]}}
+ if(!state.active){
+  const queue=plan();state.round++;
+  state.active={version:2,queue,rows:[],day:dayAt(),roster:known().map(x=>x.w).join('|')};
+ }
  round=state.active;save();draw();
 };
 $('silent').checked=state.silent??true;
@@ -1050,7 +1129,7 @@ const clockKey=key+'-time';
 let clock=readStore(clockKey,{}),lastTick=Date.now(),activity=lastTick;
 function tick(){
  const now=Date.now(),day=new Date().toLocaleDateString('sv-SE');
- if(clock.day!==day){clock={day,used:0};stats()}
+ if(clock.day!==day){clock={day,used:0};if(!round)refreshQueue();stats()}
  if(!document.hidden&&now-activity<60000&&clock.used<1800000){
   clock.used+=Math.max(0,Math.min(1500,now-lastTick));
   writeStore(clockKey,clock);
@@ -1063,6 +1142,10 @@ function tick(){
 }
 for(const ev of ['pointerdown','keydown','scroll'])document.addEventListener(ev,()=>{activity=Date.now()});
 document.addEventListener('visibilitychange',()=>{lastTick=Date.now();if(document.hidden)stop();tick()});
+window.addEventListener('pageshow',()=>{
+ const sel=stage.querySelector('select');
+ if(sel)sel.selectedIndex=pos;
+});
 window.addEventListener('pagehide',stop);
 tick();setInterval(tick,1000);
 })();

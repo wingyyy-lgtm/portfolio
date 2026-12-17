@@ -798,7 +798,7 @@ function parseAssessment(json,x){
  if(!phones.length||phones.some(p=>!valid(p.value)||p.label.endsWith('undefined')))return null;
  return {kind:'assessment',accuracy:score(best),phones,focus:phones.filter(p=>p.value<60).map(p=>p.label)};
 }
-function assessmentUI(box,x,recording,say,report){
+function assessmentUI(box,x,recording,say,report,onStart){
  const d=add('details','','',box);
  add('summary','可选 · Azure 音素评估（需自备服务）','',d);
  add('p','默认关闭。需 Azure Speech 资源名和短期访问令牌，勿填永久密钥。点击评估会将本次录音发送至微软，可能产生费用。令牌仅用于本次请求。低于 60 的音仅作复习提示。','tiny',d);
@@ -809,7 +809,7 @@ function assessmentUI(box,x,recording,say,report){
   const name=resource.value.trim(),access=token.value.trim(),clip=recording();
   if(!clip)return say('请先录音并停止，再评估。');
   if(!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/i.test(name)||!/^eyJ[\w.-]{100,}$/.test(access))return say('请检查资源名和短期令牌。未发送录音。');
-  token.value='';stop();report?.(null);assess.disabled=true;say('正在评估…');
+  token.value='';onStart();stop();report?.(null);assess.disabled=true;say('正在评估…');
   controller=new AbortController();
   const signal=controller.signal,timer=setTimeout(()=>{controller.abort();say('评估超时，未评分。')},18000);
   try{
@@ -911,6 +911,9 @@ function pronunciation(x,report){
  add('p','仅语音识别 · 录好后点上方按钮，检查听到的词是否与目标一致。首次约需下载 55 MB，录音留在本机。','tiny',box);
  const verdict=add('div','','voiceResult',box);
  verdict.setAttribute('aria-live','polite');
+ let cancelCheck=null;
+ const progress=add('div','','tiny',box);
+ progress.setAttribute('aria-live','polite');
  const optional=add('details','','',box);
  add('summary','可选 · 语音识别与评估','',optional);
  const Engine=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -920,49 +923,64 @@ function pronunciation(x,report){
  add('p','单独读一次。浏览器可能将这次语音发送给识别服务。结果只对比单词，无法判断音素准确度。'+(report?'点保存才计入口语记录。':'学习模式不计成绩。'),'tiny',recognition);
  const test=button('同意并开始识别',listen,recognition);
  if(!Engine){test.disabled=true;test.textContent='请先录音，再点「检查我的发音」'}
- const cancelAssessment=assessmentUI(optional,x,()=>clip,say,report);
+ const cancelAssessment=assessmentUI(optional,x,()=>clip,say,report,()=>{cancelCheck?.();verdict.replaceChildren()});
  cancelRemote=cancelAssessment;
  add('p','iPhone 请用 Safari，Mac 请用 Safari 或 Chrome。在网站设置中允许麦克风，系统也需允许浏览器使用麦克风。浏览器识别可能还需开启 Siri 和语音识别权限。','tiny',box);
  function clear(){
-  cancelAssessment();clip=null;hasRecording=false;retry.disabled=true;verdict.replaceChildren();
+  cancelCheck?.();cancelAssessment();clip=null;hasRecording=false;retry.disabled=true;verdict.replaceChildren();
   own.pause();own.hidden=true;own.removeAttribute('src');replay.disabled=true;
   if(url)URL.revokeObjectURL(url);
   url=null;
  }
  discardVoice=()=>{generation++;if(clip)sessionMode('auto');clear()};
- box.ontoggle=()=>{if(!box.open)stop()};
+ box.ontoggle=()=>{if(!box.open){cancelCheck?.();stop()}};
  recognition.ontoggle=()=>{if(!recognition.open&&finishLive)stop()};
  let finishLive,finishRecording;
- function feedback(text){
+ // The local recognizer also produced these transcripts for the embedded
+ // US recordings. A repeat of the same confusion is inconclusive.
+ const uncertainReadings={finger:'singer',knee:'nii',mouth:'mouse',nose:'noz',tongue:'tung',tooth:'chews'};
+ const homophones={eye:'i',toe:'tow',nose:'knows',knee:'nee'};
+ function feedback(text,local=false){
   const heard=(text||'').trim(),word=spokenText(heard);
   verdict.replaceChildren();
   if(!/[a-z]/.test(word)||/[\[\]()]/.test(heard))return say('没听清，未计分。请只读一次 '+x.w+'，再试试。');
-  const match=word===spokenText(x.w);
-  report?.({kind:'recognition',heard,match});
+  const target=spokenText(x.w);
+  const sameSound=homophones[target]===word;
+  const match=word===target||sameSound;
+  const uncertain=local&&uncertainReadings[target]===word;
+  if(!uncertain)report?.({kind:'recognition',heard,match});
   say('');
-  add('strong',match?'✓ 听到的词和目标一致':'听到的词和目标不同','',verdict);
+  const title=uncertain?'识别不确定 · 本次不计分':sameSound?'同音词 · 读音相同':match?'✓ 听到的词和目标一致':'听到的词和目标不同';
+  add('strong',title,'',verdict);
   add('div','目标「'+x.w+'」 · 听到「'+heard+'」','',verdict);
-  add('p',match?'单词识别正确。可以回听，对照示范里的元音和收尾。':'也可能是识别误差。'+(tips[x.w]||'先慢听，再试一次。'),'tiny',verdict);
+  const reason=uncertain?'识别器也曾把课内真人示范听成这个词，暂时无法判断。':sameSound?'两个词拼写不同，单听发音无法区分。':match?'可以回听，对照示范里的元音和收尾。':'也可能是识别误差。';
+  add('p',reason+(match?'':tips[x.w]||'先慢听，再试一次。'),'tiny',verdict);
   if(!match&&human[x.w]){
    const compare=add('div','','row-controls',verdict);
    button('▶ '+x.w+' 慢听',()=>play(x.w,status,null,.7),compare);
    if(Object.hasOwn(human,word))button('▶ '+word+' 慢听',()=>play(word,status,null,.7),compare);
   }
-  add('p','仅语音识别，未评音素准确度。'+(report?'点保存才记入口语成绩。':'本次练习不计分。'),'tiny',verdict);
+  add('p','仅语音识别，未评音素准确度。'+(uncertain?'可重新录音或跳过。':report?'点保存才记入口语成绩。':'本次练习不计分。'),'tiny',verdict);
  }
  async function identify(){
+  if(cancelCheck){cancelCheck();return}
   if(!clip)return;
+  const recording=clip;
+  const notify=msg=>progress.textContent=msg;
+  function resetCheck(){
+   cancelCheck=null;retry.textContent='检查我的发音';notify('');
+  }
   verdict.replaceChildren();stop();report?.(null);
   const cancel=()=>{
-   if(haltMic!==cancel)return;
-   releaseWorker();haltMic=null;retry.disabled=false;say('已停止本机识别。');
+   if(cancelCheck!==cancel)return;
+   releaseWorker();resetCheck();say('已停止本机识别。');
   };
-  haltMic=cancel;retry.disabled=true;
-  say('正在检查录音…');
+  cancelCheck=cancel;retry.textContent='取消识别';
+  notify('正在检查录音…');
   let decoded=false;
   try{
-   const audio=await new OfflineAudioContext(1,1,16000).decodeAudioData(await clip.arrayBuffer());
-   if(haltMic!==cancel)return;
+   const audio=await new OfflineAudioContext(1,1,16000).decodeAudioData(await recording.arrayBuffer());
+   if(cancelCheck!==cancel)return;
    const pcm=audio.getChannelData(0);
    let first=-1,last=0;
    for(let i=0;i<pcm.length;i+=320){
@@ -974,12 +992,12 @@ function pronunciation(x,report){
    decoded=true;
    const segment=pcm.subarray(Math.max(0,first-3200),last+3200);
    const samples=new Float32Array(segment.length+9600);samples.set(segment,3200);
-   const text=await recognizeClip(samples,say);
-   if(haltMic===cancel)feedback(text);
+   const text=await recognizeClip(samples,notify);
+   if(cancelCheck===cancel&&clip===recording&&box.isConnected)feedback(text,true);
   }catch{
-   if(haltMic===cancel)say((decoded?'本机识别加载或运行失败，请检查网络后重试。':'无法读取这段录音，请重新录制。')+'录音仍可回听，未计分。');
+   if(cancelCheck===cancel)say((decoded?'本机识别加载或运行失败，请检查网络后重试。':'无法读取这段录音，请重新录制。')+'录音仍可回听，未计分。');
   }finally{
-   if(haltMic===cancel){haltMic=null;retry.disabled=false}
+   if(cancelCheck===cancel)resetCheck();
   }
  }
  function sessionMode(mode){
@@ -1125,7 +1143,7 @@ function pronunciation(x,report){
  }
  function listen(){
   if(finishLive){finishLive();return}
-  verdict.replaceChildren();
+  cancelCheck?.();verdict.replaceChildren();
   stop();report?.(null);
   let engine,timer;
   function end(message,abort=false){

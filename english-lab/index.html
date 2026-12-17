@@ -970,27 +970,49 @@ function pronunciation(x,report){
  box.ontoggle=()=>{if(!box.open){cancelCheck?.();stop()}};
  recognition.ontoggle=()=>{if(!recognition.open&&finishLive)stop()};
  let finishLive,finishRecording;
- // The local recognizer also produced these transcripts for the embedded
- // US recordings. A repeat of the same confusion is inconclusive.
- const uncertainReadings={finger:'singer',knee:'nii',mouth:'mouse',nose:'noz',tongue:'tung',tooth:'chews'};
- const homophones={eye:'i',toe:'tow',nose:'knows',knee:'nee'};
- function feedback(text,local=false){
+ // Compare complete utterances. Never pass a different lesson word by spelling distance.
+ function understandable(target,heard){
+  const normalize=t=>t.toLowerCase().replace(/[’]/g,"'").replace(/[.,!?…;:，。！？“”"—-]+/g,' ').replace(/\s+/g,' ').trim();
+  const goal=normalize(target);
+  const raw=normalize(heard);
+  const word=raw.replace(/^(?:(?:um+|uh+|erm+) )+/,'').replace(/(?: (?:um+|uh+|erm+))+$/,'');
+  const variants={
+   head:['hed'],bread:['bred'],eye:['i','aye'],knee:['nee','nii'],nose:['knows','noz'],
+   toe:['tow'],tongue:['tung'],back:['bak'],bag:['bagg'],eating:["eatin'","eatin"]
+  };
+  const forms=[goal,...(Object.hasOwn(variants,goal)?variants[goal]:[])];
+  if(!word||!/[a-z]/.test(raw)||/[\[\]()]/.test(heard)||/^(?:um+|uh+|erm+|hm+)(?: (?:um+|uh+|erm+|hm+))*$/.test(raw))return 'empty';
+  if(raw===goal)return 'exact';
+  if(words.some(item=>normalize(item.w)===word&&word!==goal))return 'different';
+  const clean=word.replace(/^(?:a|an|the) /,'');
+  if(forms.some(form=>form&&(word===form||clean===form||[2,3].some(n=>Array(n).fill(form).join(' ')===word))))return 'pass';
+  // Ambiguous transcripts (including known errors on the course audio) are unscored.
+  const near={
+   finger:['singer'],mouth:['mouse','mou th'],tooth:['chews','too','to','two'],
+   hand:['han','and'],head:['ed','had'],bread:['red','brett'],back:['beck','buck'],
+   bag:['beg','big'],ear:['year','here'],nose:['no','noes'],throat:['throw','wrote'],
+   neck:['nick'],face:['faze','phase'],leg:['lag'],foot:['food'],chest:['chess']
+  };
+  if(clean.includes(' ')||goal.includes(' ')||forms.includes(clean.replace(/s$/,''))||
+     (Object.hasOwn(near,goal)&&near[goal].includes(clean)))return 'uncertain';
+  return 'different';
+ }
+ function feedback(text){
   const heard=(text||'').trim(),word=spokenText(heard);
   verdict.replaceChildren();
-  if(!/[a-z]/.test(word)||/[\[\]()]/.test(heard)){
+  const decision=understandable(x.w,heard);
+  if(decision==='empty'){
    verdict.textContent='没听清，未计分。请靠近麦克风，只读一次 '+x.w+'。';return;
   }
-  const target=spokenText(x.w);
-  const sameSound=homophones[target]===word;
-  const match=word===target||sameSound;
-  const uncertain=local&&uncertainReadings[target]===word;
+  const match=decision==='exact'||decision==='pass';
+  const uncertain=decision==='uncertain';
   if(!uncertain)report?.({kind:'recognition',heard,match});
   say('');
-  const title=uncertain?'识别不确定 · 本次不计分':sameSound?'同音词 · 读音相同':match?'✓ 听到的词和目标一致':'听到的词和目标不同';
+  const title=uncertain?'再读一次 · 不扣分':match?'✓ 通过 · 能听懂':'听到了另一个词 · 再练一次';
   add('strong',title,'',verdict);
   add('div','目标「'+x.w+'」 · 听到「'+heard+'」','',verdict);
-  const reason=uncertain?'识别器也曾把课内真人示范听成这个词，暂时无法判断。':sameSound?'两个词拼写不同，单听发音无法区分。':match?'可以回听，对照示范里的元音和收尾。':'也可能是识别误差。';
-  add('p',reason+(match?'':tips[x.w]||'先慢听，再试一次。'),'tiny',verdict);
+  const reason=uncertain?'识别结果不够明确，先听示范再试。':match?'能听出目标词就可以，不要求标准口音。':'也可能是识别误差。';
+  add('p',reason+(decision==='exact'?'':tips[x.w]||'可以慢听示范。'),'tiny',verdict);
   if(!match&&human[x.w]){
    const compare=add('div','','row-controls',verdict);
    button('▶ '+x.w+' 慢听',()=>play(x.w,status,null,.7),compare);
@@ -1046,7 +1068,7 @@ function pronunciation(x,report){
    const segment=pcm.subarray(Math.max(0,first-3200),last+3200);
    const samples=new Float32Array(segment.length+9600);samples.set(segment,3200);
    const text=await recognizeClip(samples,notify);
-   if(cancelCheck===cancel&&clip===recording&&box.isConnected)feedback(text,true);
+   if(cancelCheck===cancel&&clip===recording&&box.isConnected)feedback(text);
   }catch{
    if(cancelCheck===cancel){
     const reason=!decoded?'无法读取录音，请重新录制。':phase.includes('正在本机识别')?'本机识别中断，请关闭其他标签页后重试。':'识别模型未能加载，请连接稳定的 Wi-Fi 后再点一次。';

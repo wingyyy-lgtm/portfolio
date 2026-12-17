@@ -78,6 +78,7 @@
 .speechPanel button{max-width:100%;white-space:normal}
 .speechPanel summary{cursor:pointer;padding:6px 0;font-weight:650}
 .speechPanel .row-controls{flex-wrap:wrap}
+.checkProgress:not(:empty){padding:10px 12px;background:#eef4ff;color:#193a70;font-size:15px;line-height:1.55;border-radius:10px;margin:8px 0}
 .voiceResult:not(:empty){margin:10px 0;padding:12px;border-radius:12px;background:#edf4ff;color:#18385d;line-height:1.65}
 .voiceResult p{margin:5px 0 0}
 </style></head><body><main><div style="font-size:12px;letter-spacing:.14em;font-weight:850;color:#5d718f">ENGLISH LAB · LISTENING</div><h1>Hi</h1><p class="sub">先听、再看、跟着拼。一次学一个词就好。</p>
@@ -843,8 +844,19 @@ async function speechWorker(){
   const mod=await import(url);URL.revokeObjectURL(url);
   mod.env.allowLocalModels=false;
   mod.env.backends.onnx.wasm.numThreads=1;
+  const downloads=new Map();
+  let lastUpdate=0;
+  self.postMessage({stage:'正在准备英语识别模型…'});
   const asr=await mod.pipeline('automatic-speech-recognition','Xenova/whisper-tiny.en',{
-   revision:'79fb389fc764e7c395bd330e9531d9d32ada7049'
+   revision:'79fb389fc764e7c395bd330e9531d9d32ada7049',
+   progress_callback:event=>{
+    if(event.status!=='progress'||!Number.isFinite(event.loaded))return;
+    downloads.set(event.file,event.loaded);
+    if(Date.now()-lastUpdate<350)return;
+    lastUpdate=Date.now();
+    const mb=[...downloads.values()].reduce((a,b)=>a+b,0)/1048576;
+    self.postMessage({stage:'正在加载模型，已读取 '+mb.toFixed(1)+' MB'});
+   }
   });
   self.onmessage=async e=>{
    try{self.postMessage({text:(await asr(e.data,{max_new_tokens:12})).text})}
@@ -871,16 +883,37 @@ function recognizeClip(samples,notify){
   const run=()=>{workerReady=true;notify('正在本机识别…');localWorker.postMessage(samples,[samples.buffer])};
   localWorker.onerror=fail;
   localWorker.onmessage=({data})=>{
+   if(data.stage){notify(data.stage);return}
    if(data.failed)return fail();
    if(data.ready)return run();
    clearTimeout(timer);rejectPending=null;localWorker.onmessage=localWorker.onerror=null;
    workerExpiry=setTimeout(releaseWorker,180000);resolve(data.text);
   };
   if(workerReady)run();
-  else notify('正在加载本机识别模型，请稍候。首次下载可能需要一两分钟。');
+  else notify('正在加载识别工具，首次下载约 55 MB…');
  });
 }
 
+// Use sustained 20 ms levels so a short tap cannot set the volume for a whole word.
+function amplifySpeech(samples,rate,limit){
+ const size=Math.round(rate*.02),levels=[];
+ for(let i=0;i<samples.length;i+=size){
+  let power=0;
+  for(let j=i;j<Math.min(i+size,samples.length);j++)power+=samples[j]*samples[j];
+  levels.push(Math.sqrt(power/size));
+ }
+ levels.sort((a,b)=>b-a);
+ const sustained=levels[4]||0;
+ if(sustained<.00008)return 1;
+ const gain=Math.max(1,Math.min(limit,.15/sustained));
+ if(gain>1){
+  for(let i=0;i<samples.length;i++){
+   const v=samples[i]*gain;
+   samples[i]=Math.abs(v)<=.8?v:Math.sign(v)*(.8+.18*Math.tanh((Math.abs(v)-.8)/.18));
+  }
+ }
+ return gain;
+}
 function pronunciation(x,report){
  let clip=null,generation=0;
 
@@ -912,7 +945,8 @@ function pronunciation(x,report){
  const verdict=add('div','','voiceResult',box);
  verdict.setAttribute('aria-live','polite');
  let cancelCheck=null;
- const progress=add('div','','tiny',box);
+ const progress=add('div','','checkProgress',box);
+ retry.after(progress,verdict);
  progress.setAttribute('aria-live','polite');
  const optional=add('details','','',box);
  add('summary','可选 · 语音识别与评估','',optional);
@@ -943,7 +977,9 @@ function pronunciation(x,report){
  function feedback(text,local=false){
   const heard=(text||'').trim(),word=spokenText(heard);
   verdict.replaceChildren();
-  if(!/[a-z]/.test(word)||/[\[\]()]/.test(heard))return say('没听清，未计分。请只读一次 '+x.w+'，再试试。');
+  if(!/[a-z]/.test(word)||/[\[\]()]/.test(heard)){
+   verdict.textContent='没听清，未计分。请靠近麦克风，只读一次 '+x.w+'。';return;
+  }
   const target=spokenText(x.w);
   const sameSound=homophones[target]===word;
   const match=word===target||sameSound;
@@ -966,9 +1002,24 @@ function pronunciation(x,report){
   if(cancelCheck){cancelCheck();return}
   if(!clip)return;
   const recording=clip;
-  const notify=msg=>progress.textContent=msg;
+  const started=Date.now();
+  let phase='',seconds=0;
+  const render=()=>{
+   seconds=Math.floor((Date.now()-started)/1000);
+   progress.textContent=phase?phase+' · '+seconds+' 秒'+(seconds>=12?'。等待时可以回听。':''):'';
+  };
+  const notify=msg=>{phase=msg;render()};
+  const clock=setInterval(render,1000);
+  const deadline=setTimeout(()=>{
+   if(cancelCheck!==cancel)return;
+   cancel();problem('检测超时，未计分。录音还在，请检查网络后再点一次。');
+  },125000);
+  function problem(msg){
+   verdict.textContent=msg;
+   say('');
+  }
   function resetCheck(){
-   cancelCheck=null;retry.textContent='检查我的发音';notify('');
+   clearTimeout(deadline);clearInterval(clock);cancelCheck=null;retry.textContent='检查我的发音';notify('');
   }
   verdict.replaceChildren();stop();report?.(null);
   const cancel=()=>{
@@ -976,26 +1027,31 @@ function pronunciation(x,report){
    releaseWorker();resetCheck();say('已停止本机识别。');
   };
   cancelCheck=cancel;retry.textContent='取消识别';
-  notify('正在检查录音…');
+  say('');notify('正在检查录音音量…');
   let decoded=false;
   try{
    const audio=await new OfflineAudioContext(1,1,16000).decodeAudioData(await recording.arrayBuffer());
    if(cancelCheck!==cancel)return;
    const pcm=audio.getChannelData(0);
+   // Normalize a private copy for recognition, leaving the replay blob untouched.
+   amplifySpeech(pcm,16000,40);
    let first=-1,last=0;
    for(let i=0;i<pcm.length;i+=320){
     let sum=0;
     for(let j=i;j<Math.min(i+320,pcm.length);j++)sum+=pcm[j]*pcm[j];
     if(sum/320>0.00001){if(first<0)first=i;last=i+320}
    }
-   if(first<0||last-first<1280)return say('声音太轻或太短，未计分。请靠近麦克风重新录音。');
+   if(first<0||last-first<1280)return problem('声音太轻或太短，未计分。请靠近麦克风，等音量条出现再读一次。');
    decoded=true;
    const segment=pcm.subarray(Math.max(0,first-3200),last+3200);
    const samples=new Float32Array(segment.length+9600);samples.set(segment,3200);
    const text=await recognizeClip(samples,notify);
    if(cancelCheck===cancel&&clip===recording&&box.isConnected)feedback(text,true);
   }catch{
-   if(cancelCheck===cancel)say((decoded?'本机识别加载或运行失败，请检查网络后重试。':'无法读取这段录音，请重新录制。')+'录音仍可回听，未计分。');
+   if(cancelCheck===cancel){
+    const reason=!decoded?'无法读取录音，请重新录制。':phase.includes('正在本机识别')?'本机识别中断，请关闭其他标签页后重试。':'识别模型未能加载，请连接稳定的 Wi-Fi 后再点一次。';
+    problem(reason+'录音仍可回听，未计分。');
+   }
   }finally{
    if(cancelCheck===cancel)resetCheck();
   }
@@ -1048,7 +1104,7 @@ function pronunciation(x,report){
      blocks.push(data);frames+=data.length;
      for(const n of data)peak=Math.max(peak,Math.abs(n));
      if(frames>=next){
-      meter.hidden=false;meter.value=Math.min(1,Math.sqrt(peak*3));
+      meter.hidden=false;meter.value=Math.min(1,Math.log1p(peak*2500)/Math.log1p(1000));
       next=frames+ctx.sampleRate/20;peak=0;
      }
     };
@@ -1089,17 +1145,19 @@ function pronunciation(x,report){
    }
    if(!box.isConnected||version!==generation||haltMic)return;
    if(!pcm.length&&!encoded)return say('没有收到音频，请检查麦克风后重录。');
-   if(pcm.length&&volume.loudest<.0003)return say('没有检测到足够的声音。请断开蓝牙耳机，靠近手机底部麦克风再录一次。');
+   if(pcm.length&&volume.loudest<.00012){
+    verdict.textContent='声音太小，暂时无法检测。请靠近麦克风，看到音量条跳动后读一次。';
+    return say('没有检测到足够的声音，请重新录音。');
+   }
    clear();
-   const gain=Math.max(1,Math.min(20,.85/volume.peak,.16/volume.loudest));
+   const gain=amplifySpeech(pcm,rate,160);
    if(pcm.length){
-    for(let i=0;i<pcm.length;i++)pcm[i]*=gain;
     clip=new Blob([wav16(pcm,rate)],{type:'audio/wav'});
    }else clip=encoded;
    hasRecording=true;
    url=URL.createObjectURL(clip);own.src=url;own.hidden=false;own.muted=false;own.load();
    replay.disabled=retry.disabled=false;record.textContent='🎙 重新录音';
-   say(pcm.length?'已录好 '+(pcm.length/rate).toFixed(1)+' 秒，检测到声音。'+(gain>1.1?'已放大回听音量。':'')+'点「听我的录音」回听。':'录音已生成，但无法检查音量，请回听。');
+   say(pcm.length?'已录好 '+(pcm.length/rate).toFixed(1)+' 秒，检测到声音。'+(gain>1.1?'已放大回听音量。':'')+'点「检查我的发音」开始检测。':'录音已生成，但无法检查音量，请回听。');
   }
   function finish(){
    if(ending||haltMic!==cancel)return;

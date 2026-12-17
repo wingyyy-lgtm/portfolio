@@ -830,6 +830,55 @@ function assessmentUI(box,x,recording,say,report){
  return ()=>controller?.abort();
 }
 
+// Load the recognizer only on request. The worker receives PCM, never the expected word.
+async function speechWorker(){
+ try{
+  const src='https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js';
+  const bytes=await (await fetch(src,{credentials:'omit'})).arrayBuffer();
+  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  if(Array.from(digest,n=>n.toString(16).padStart(2,'0')).join('')!=='bcf7cf304e51f470ed59409622b9d6ffbad80dfcf5baf6a40c919e4b9c4ff812')throw Error();
+  const url=URL.createObjectURL(new Blob([bytes],{type:'text/javascript'}));
+  const mod=await import(url);URL.revokeObjectURL(url);
+  mod.env.allowLocalModels=false;
+  mod.env.backends.onnx.wasm.numThreads=1;
+  const asr=await mod.pipeline('automatic-speech-recognition','Xenova/whisper-tiny.en',{
+   revision:'79fb389fc764e7c395bd330e9531d9d32ada7049'
+  });
+  self.onmessage=async e=>{
+   try{self.postMessage({text:(await asr(e.data,{max_new_tokens:12})).text})}
+   catch{self.postMessage({failed:true})}
+  };
+  self.postMessage({ready:true});
+ }catch(e){self.postMessage({failed:true,reason:e.message})}
+}
+let rejectPending,localWorker,workerReady=false,workerExpiry,hasRecording=false;
+function releaseWorker(){
+ rejectPending?.();rejectPending=null;
+ clearTimeout(workerExpiry);localWorker?.terminate();localWorker=null;workerReady=false;
+}
+function recognizeClip(samples,notify){
+ clearTimeout(workerExpiry);
+ if(!localWorker){
+  const url=URL.createObjectURL(new Blob(['('+speechWorker.toString()+')()'],{type:'text/javascript'}));
+  try{localWorker=new Worker(url,{type:'module'})}finally{URL.revokeObjectURL(url)}
+ }
+ return new Promise((resolve,reject)=>{
+  const fail=()=>releaseWorker();
+  const timer=setTimeout(fail,120000);
+  rejectPending=()=>{clearTimeout(timer);reject(Error())};
+  const run=()=>{workerReady=true;notify('正在本机识别…');localWorker.postMessage(samples,[samples.buffer])};
+  localWorker.onerror=fail;
+  localWorker.onmessage=({data})=>{
+   if(data.failed)return fail();
+   if(data.ready)return run();
+   clearTimeout(timer);rejectPending=null;localWorker.onmessage=localWorker.onerror=null;
+   workerExpiry=setTimeout(releaseWorker,180000);resolve(data.text);
+  };
+  if(workerReady)run();
+  else notify('正在加载本机识别模型，请稍候。首次下载可能需要一两分钟。');
+ });
+}
+
 function pronunciation(x,report){
  let clip=null,generation=0;
 
@@ -837,12 +886,15 @@ function pronunciation(x,report){
  box.classList.add('speechPanel');
  add('summary','口语跟读 · 录音对照','',box);
  box.open=!!report;
- add('p','戴耳机，先听示范，再录下自己读的 '+x.w+'。录音最长 10 秒，换词清除。默认仅本地回放。识别时请另读一次。','tiny',box);
+ add('p','戴耳机，先听示范，再录下自己读的 '+x.w+'。点「录音并识别」，看到正在录音后再读，读完点停止，最多 5 秒。首次本机识别需下载约 55 MB，录音不上传。只录音可录 10 秒，换词清除。仅语音识别，不评发音准确度。','tiny',box);
  const row=add('div','','row-controls',box);
- const record=button('🎙 开始录音',capture,row);
- const replay=button('听我的录音',()=>{stop();own.currentTime=0;own.play().catch(()=>say('回放失败，请重新录音。'))},row);
+ const both=button('🎙 录音并识别',()=>capture(true),row,'rand-btn');
+ const record=button('🎙 开始录音',()=>capture(false),row);
+ const retry=button('识别这段录音',identify,row);
+ retry.disabled=true;
+ const replay=button('听我的录音',()=>{stop();if(own.readyState)own.currentTime=0;own.play().catch(()=>say('回放失败，请重新录音。'))},row);
  replay.disabled=true;
- const own=new Audio();
+ const own=new Audio();own.playsInline=true;
  let url=null;
  const status=add('p','','tiny',box);
  status.setAttribute('role','status');
@@ -852,83 +904,161 @@ function pronunciation(x,report){
  own.onerror=()=>{if(url)say('设备无法回放该录音，请重新录制。')};
  const Engine=window.SpeechRecognition||window.webkitSpeechRecognition;
  const recognition=add('details','','',box);
- add('summary','仅语音识别 · 检查单词是否一致','',recognition);
+ add('summary','浏览器识别 · 另读一次','',recognition);
  recognition.open=!!report;
  add('p','单独读一次。浏览器可能将这次语音发送给识别服务。结果只对比单词，无法判断音素准确度。'+(report?'点保存才计入口语记录。':'学习模式不计成绩。'),'tiny',recognition);
  const test=button('同意并开始识别',listen,recognition);
- if(!Engine){test.disabled=true;test.textContent='此浏览器不支持识别，可录音对照'}
+ if(!Engine){test.disabled=true;test.textContent='请使用上方录音并识别'}
  const cancelAssessment=assessmentUI(box,x,()=>clip,say,report);
  cancelRemote=cancelAssessment;
- add('p','iPhone 请用 Safari，Mac 请用 Safari 或 Chrome。在网站设置中允许麦克风，系统也需允许浏览器使用麦克风。识别还可能需要语音识别权限。','tiny',box);
+ add('p','iPhone 请用 Safari，Mac 请用 Safari 或 Chrome。在网站设置中允许麦克风，系统也需允许浏览器使用麦克风。浏览器识别可能还需开启 Siri 和语音识别权限。','tiny',box);
  function clear(){
-  cancelAssessment();clip=null;
+  cancelAssessment();clip=null;hasRecording=false;retry.disabled=true;
   own.pause();own.removeAttribute('src');replay.disabled=true;
   if(url)URL.revokeObjectURL(url);
   url=null;
  }
  discardVoice=()=>{generation++;clear()};
  box.ontoggle=()=>{if(!box.open)stop()};
- recognition.ontoggle=()=>{if(!recognition.open&&test.textContent==='停止识别')stop()};
- async function capture(){
-  if(record.textContent==='停止录音'){haltMic?.();return}
-  stop();own.pause();
-  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){say('此浏览器无法录音，请尝试其他浏览器。');return}
-  const version=++generation;
-  let stream,rec,timer;
-  const chunks=[];
-  const end=()=>{
-   clearTimeout(timer);
-   if(rec?.state==='recording'){try{rec.stop()}catch{}}
-   stream?.getTracks().forEach(t=>t.stop());
-   haltMic=null;record.disabled=false;record.textContent='🎙 开始录音';
-   say(rec?'正在准备回放…':'已取消录音。');
+ recognition.ontoggle=()=>{if(!recognition.open&&finishLive)stop()};
+ let finishLive,finishRecording;
+ function feedback(text){
+  const heard=(text||'').trim(),word=spokenText(heard);
+  if(!/[a-z]/.test(word)||/[\[\]()]/.test(heard))return say('未识别到清晰的单词，请重试。未计分。');
+  const match=word===spokenText(x.w);
+  report?.({kind:'recognition',heard,match});
+  say('听到「'+heard+'」。'+(match?'识别词一致，发音准确度仍未验证。':'与 '+x.w+' 不同，也可能是识别误差。再听一遍示范试试。'));
+ }
+ async function identify(){
+  if(!clip)return;
+  stop();report?.(null);
+  const cancel=()=>{
+   if(haltMic!==cancel)return;
+   releaseWorker();haltMic=null;retry.disabled=false;say('已停止本机识别。');
   };
-  haltMic=end;record.disabled=true;say('请允许使用麦克风。');
+  haltMic=cancel;retry.disabled=true;
+  say('正在检查录音…');
+  let decoded=false;
+  try{
+   const audio=await new OfflineAudioContext(1,1,16000).decodeAudioData(await clip.arrayBuffer());
+   if(haltMic!==cancel)return;
+   const pcm=audio.getChannelData(0);
+   let first=-1,last=0;
+   for(let i=0;i<pcm.length;i+=320){
+    let sum=0;
+    for(let j=i;j<Math.min(i+320,pcm.length);j++)sum+=pcm[j]*pcm[j];
+    if(sum/320>0.00001){if(first<0)first=i;last=i+320}
+   }
+   if(first<0||last-first<1280)return say('声音太轻或太短，未计分。请靠近麦克风重新录音。');
+   decoded=true;
+   const segment=pcm.subarray(Math.max(0,first-3200),last+3200);
+   const samples=new Float32Array(segment.length+9600);samples.set(segment,3200);
+   const text=await recognizeClip(samples,say);
+   if(haltMic===cancel)feedback(text);
+  }catch{
+   if(haltMic===cancel)say((decoded?'本机识别加载或运行失败，请检查网络后重试。':'无法读取这段录音，请重新录制。')+'也可展开浏览器识别，另读一次。未计分。');
+  }finally{
+   if(haltMic===cancel){haltMic=null;retry.disabled=false}
+  }
+ }
+ async function capture(auto){
+  if(finishRecording){finishRecording();return}
+  stop();
+  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)return say('此页面无法录音，请用 Safari 直接打开 HTTPS 网站，或使用浏览器识别。');
+  const version=++generation;
+  let stream,rec,timer,ending=false;
+  const chunks=[];
+  function release(){
+   clearTimeout(timer);
+   stream?.getTracks().forEach(t=>t.stop());
+   if(haltMic!==cancel)return;
+   haltMic=null;finishRecording=null;
+   record.disabled=both.disabled=false;
+   record.textContent='🎙 开始录音';both.textContent='🎙 录音并识别';
+  }
+  function cancel(message='已取消录音。'){
+   if(haltMic!==cancel)return;
+   try{if(rec?.state==='recording')rec.stop()}catch{}
+   release();say(message);
+  }
+  function finish(){
+   if(ending||haltMic!==cancel)return;
+   ending=true;clearTimeout(timer);record.disabled=both.disabled=true;
+   say('正在准备回放…');
+   timer=setTimeout(()=>cancel('录音没有完成，请重试。'),3000);
+   try{rec.stop()}catch{cancel('录音中断，请重试。')}
+  }
+  haltMic=cancel;record.disabled=both.disabled=true;say('请允许使用麦克风。');
+  timer=setTimeout(()=>cancel('请在 Safari 网站设置中允许麦克风，再点录音。'),30000);
   try{
    stream=await navigator.mediaDevices.getUserMedia({audio:true});
-   if(haltMic!==end){stream.getTracks().forEach(t=>t.stop());return}
-   const mime=['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(t=>MediaRecorder.isTypeSupported?.(t));
-   rec=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);
-   rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+   if(haltMic!==cancel){stream.getTracks().forEach(t=>t.stop());return}
+   clearTimeout(timer);
+   const track=stream.getAudioTracks()[0];
+   if(!track||track.readyState==='ended')return cancel('没有可用的麦克风，请检查输入设备。');
+   track.onended=()=>{if(!ending)cancel('麦克风已断开，请检查输入设备。')};
+   rec=new MediaRecorder(stream);
+   rec.ondataavailable=e=>{if(e.data?.size)chunks.push(e.data)};
+   rec.onerror=()=>cancel('录音发生错误，请关闭占用麦克风的应用再试。');
    rec.onstop=()=>{
-    if(haltMic===end)end();
-    if(!box.isConnected||version!==generation||haltMic)return;
-    if(!chunks.length){say('没有录到声音，请再试一次。');return}
-    clear();clip=new Blob(chunks,{type:rec.mimeType||chunks[0].type});url=URL.createObjectURL(clip);
-    own.src=url;replay.disabled=false;say('已录好。交替听自己的录音和上方示范。');
+    if(haltMic!==cancel)return;
+    release();
+    if(!box.isConnected||version!==generation)return;
+    if(!chunks.length)return say('没有录到声音，请再试一次。');
+    clear();clip=new Blob(chunks,{type:chunks[0].type||rec.mimeType});hasRecording=true;
+    url=URL.createObjectURL(clip);own.src=url;own.load();replay.disabled=retry.disabled=false;
+    say('已录好。可以回听，也可识别这段录音。');
+    if(auto)identify();
    };
-   rec.start();clear();report?.(null);record.disabled=false;record.textContent='停止录音';say('正在录音，读完请点停止。');
-   timer=setTimeout(end,10000);
-  }catch{
-   if(haltMic===end){end();say('麦克风无法使用，请检查权限后重试。')}
+   rec.onstart=()=>{
+    if(haltMic!==cancel||ending)return;
+    const active=auto?both:record;
+    finishRecording=finish;active.disabled=false;active.textContent='停止录音';
+    say('正在录音，读完请点停止。请读 '+x.w+'。');
+   };
+   rec.start();clear();report?.(null);say('正在启动麦克风…');
+   timer=setTimeout(finish,auto?5000:10000);
+  }catch(e){
+   const reason={NotAllowedError:'请在 Safari 的网站设置中允许麦克风，并检查系统隐私设置。',NotFoundError:'找不到麦克风，请检查输入设备。',NotReadableError:'请结束通话或关闭占用麦克风的应用后重试。'};
+   cancel('麦克风无法使用。'+(reason[e.name]||'请用 Safari 直接打开网页后重试。'));
   }
  }
  function listen(){
-  if(test.textContent==='停止识别'){stop();return}
-  stop();own.pause();cancelAssessment();report?.(null);
+  if(finishLive){finishLive();return}
+  stop();report?.(null);
   let engine,timer;
-  function end(){
-   clearTimeout(timer);haltMic=null;test.textContent='同意并开始识别';
-   if(engine){engine.onresult=engine.onerror=engine.onend=null;try{engine.abort()}catch{}}
-   say('识别已停止。');
+  function end(message,abort=false){
+   if(haltMic!==cancel)return;
+   clearTimeout(timer);haltMic=null;finishLive=null;test.disabled=false;test.textContent='同意并开始识别';
+   if(engine){
+    engine.onresult=engine.onerror=engine.onend=engine.onstart=null;
+    if(abort)try{engine.abort()}catch{}
+   }
+   if(message)say(message);
   }
-  haltMic=end;
+  const cancel=()=>end('识别已取消。',true);
+  haltMic=cancel;
   try{
    engine=new Engine();engine.lang='en-US';engine.continuous=false;engine.interimResults=false;
+   engine.onstart=()=>say('请读 '+x.w+'。');
    engine.onresult=e=>{
-    const heard=e.results?.[0]?.[0]?.transcript?.trim();
-    if(!heard){end();say('未识别到单词，请重试。');return}
-    const clean=t=>t.toLowerCase().replace(/[.!?,]/g,'').replace(/\s+/g,' ').trim();
-    end();
-    if(!clean(heard)){say('没有可识别的单词，未计分。');return}
-    report?.({kind:'recognition',heard,match:clean(heard)===clean(x.w)});
-    say('听到「'+heard+'」。'+(clean(heard)===clean(x.w)?'识别词一致，发音准确度仍未验证。':'与 '+x.w+' 不同，也可能是识别误差。再听一遍示范试试。'));
+    const result=e.results?.[e.resultIndex||0];
+    if(result?.isFinal===false||haltMic!==cancel)return;
+    end();feedback(result?.[0]?.transcript);
    };
-   engine.onerror=e=>{end();say(e.error==='not-allowed'?'未获麦克风或识别权限。':'这次无法识别，可重试或改用录音对照。')};
-   engine.onend=()=>{end();say('未识别到单词，请重试。')};
-   engine.start();test.textContent='停止识别';say('请读 '+x.w+'。');
-   timer=setTimeout(end,12000);
-  }catch{end();say('无法启动识别，请改用录音对照。')}
+   engine.onerror=e=>{
+    const reasons={'not-allowed':'请允许麦克风和语音识别权限。','service-not-allowed':'请检查 Siri 和语音识别设置。','no-speech':'没有听到声音。','audio-capture':'无法读取麦克风。',network:'识别服务连接失败。'};
+    end((reasons[e.error]||'浏览器识别失败。')+'可改用上方录音并识别。未计分。');
+   };
+   engine.onend=()=>end('未识别到单词，请重试。');
+   finishLive=()=>{
+    clearTimeout(timer);test.disabled=true;say('正在等待识别结果…');
+    timer=setTimeout(()=>end('没有收到识别结果，请重试。',true),6000);
+    try{engine.stop()}catch{end('无法完成识别，请重试。',true)}
+   };
+   test.textContent='停止识别';say('正在启动浏览器识别…');
+   timer=setTimeout(finishLive,12000);engine.start();
+  }catch{end('无法启动识别，请尝试上方录音并识别。',true)}
  }
  haltReplay=()=>own.pause();
 }
@@ -1656,7 +1786,7 @@ async function syncCloud(){
   const merged=mergeProgress(base,saved,remote);
   const {time,...progress}=merged;
   const changes=canonical(progress)!==canonical(state);
-  if(changes&&(oral||round||haltMic||speaking||closeExample||document.activeElement?.matches('input,textarea')||!$('starter').hidden)){
+  if(changes&&(oral||round||haltMic||hasRecording||speaking||closeExample||document.activeElement?.matches('input,textarea')||!$('starter').hidden)){
    statusCloud('另一台设备有新进度。完成当前输入或返回学习页后合并。');return
   }
   if(canonical(remote)!==canonical(merged)){
@@ -1674,7 +1804,7 @@ async function syncCloud(){
    clock.used=Math.min(1800000,clock.used+added);writeStore(clockKey,clock);
   }
   if(changes){
-   if(oral||round||haltMic||!$('starter').hidden){statusCloud('已收到新记录，返回学习页后继续合并。');return}
+   if(oral||round||haltMic||hasRecording||!$('starter').hidden){statusCloud('已收到新记录，返回学习页后继续合并。');return}
    const snapshot=JSON.stringify(progress);
    localStorage.setItem(key,snapshot);savedSnapshot=snapshot;
    state=progress;

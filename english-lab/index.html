@@ -78,6 +78,8 @@
 .speechPanel button{max-width:100%;white-space:normal}
 .speechPanel summary{cursor:pointer;padding:6px 0;font-weight:650}
 .speechPanel .row-controls{flex-wrap:wrap}
+.voiceResult:not(:empty){margin:10px 0;padding:12px;border-radius:12px;background:#edf4ff;color:#18385d;line-height:1.65}
+.voiceResult p{margin:5px 0 0}
 </style></head><body><main><div style="font-size:12px;letter-spacing:.14em;font-weight:850;color:#5d718f">ENGLISH LAB · LISTENING</div><h1>Hi</h1><p class="sub">先听、再看、跟着拼。一次学一个词就好。</p>
 <section class="card" id="course">
 <div class="adaptive-head"><strong>第一课 · 身体部位与日常用语</strong><span class="tiny" id="wordCount">课内 25 项</span></div>
@@ -904,23 +906,25 @@ function pronunciation(x,report){
  own.onplaying=()=>say('正在回放你的录音。若听不到，请按手机音量加键，检查蓝牙输出。');
  own.onended=()=>say('回放完毕，可再听上方示范作对比。');
  own.onerror=()=>{if(url)say('设备无法回放该录音，请重新录制。')};
+ const retry=button('检查我的发音',identify,box,'rand-btn wide');
+ retry.disabled=true;
+ add('p','仅语音识别 · 录好后点上方按钮，检查听到的词是否与目标一致。首次约需下载 55 MB，录音留在本机。','tiny',box);
+ const verdict=add('div','','voiceResult',box);
+ verdict.setAttribute('aria-live','polite');
  const optional=add('details','','',box);
  add('summary','可选 · 语音识别与评估','',optional);
- add('p','仅在主动点击后识别。首次本机识别需下载约 55 MB，录音不上传。识别只对比单词。','tiny',optional);
- const retry=button('识别这段录音',identify,optional);
- retry.disabled=true;
  const Engine=window.SpeechRecognition||window.webkitSpeechRecognition;
  const recognition=add('details','','',optional);
  add('summary','浏览器识别 · 另读一次','',recognition);
  recognition.open=!!report;
  add('p','单独读一次。浏览器可能将这次语音发送给识别服务。结果只对比单词，无法判断音素准确度。'+(report?'点保存才计入口语记录。':'学习模式不计成绩。'),'tiny',recognition);
  const test=button('同意并开始识别',listen,recognition);
- if(!Engine){test.disabled=true;test.textContent='请先录音，再点识别这段录音'}
+ if(!Engine){test.disabled=true;test.textContent='请先录音，再点「检查我的发音」'}
  const cancelAssessment=assessmentUI(optional,x,()=>clip,say,report);
  cancelRemote=cancelAssessment;
  add('p','iPhone 请用 Safari，Mac 请用 Safari 或 Chrome。在网站设置中允许麦克风，系统也需允许浏览器使用麦克风。浏览器识别可能还需开启 Siri 和语音识别权限。','tiny',box);
  function clear(){
-  cancelAssessment();clip=null;hasRecording=false;retry.disabled=true;
+  cancelAssessment();clip=null;hasRecording=false;retry.disabled=true;verdict.replaceChildren();
   own.pause();own.hidden=true;own.removeAttribute('src');replay.disabled=true;
   if(url)URL.revokeObjectURL(url);
   url=null;
@@ -931,14 +935,24 @@ function pronunciation(x,report){
  let finishLive,finishRecording;
  function feedback(text){
   const heard=(text||'').trim(),word=spokenText(heard);
-  if(!/[a-z]/.test(word)||/[\[\]()]/.test(heard))return say('未识别到清晰的单词，请重试。未计分。');
+  verdict.replaceChildren();
+  if(!/[a-z]/.test(word)||/[\[\]()]/.test(heard))return say('没听清，未计分。请只读一次 '+x.w+'，再试试。');
   const match=word===spokenText(x.w);
   report?.({kind:'recognition',heard,match});
-  say('听到「'+heard+'」。'+(match?'识别词一致，发音准确度仍未验证。':'与 '+x.w+' 不同，也可能是识别误差。再听一遍示范试试。'));
+  say('');
+  add('strong',match?'✓ 听到的词和目标一致':'听到的词和目标不同','',verdict);
+  add('div','目标「'+x.w+'」 · 听到「'+heard+'」','',verdict);
+  add('p',match?'单词识别正确。可以回听，对照示范里的元音和收尾。':'也可能是识别误差。'+(tips[x.w]||'先慢听，再试一次。'),'tiny',verdict);
+  if(!match&&human[x.w]){
+   const compare=add('div','','row-controls',verdict);
+   button('▶ '+x.w+' 慢听',()=>play(x.w,status,null,.7),compare);
+   if(Object.hasOwn(human,word))button('▶ '+word+' 慢听',()=>play(word,status,null,.7),compare);
+  }
+  add('p','仅语音识别，未评音素准确度。'+(report?'点保存才记入口语成绩。':'本次练习不计分。'),'tiny',verdict);
  }
  async function identify(){
   if(!clip)return;
-  stop();report?.(null);
+  verdict.replaceChildren();stop();report?.(null);
   const cancel=()=>{
    if(haltMic!==cancel)return;
    releaseWorker();haltMic=null;retry.disabled=false;say('已停止本机识别。');
@@ -963,7 +977,7 @@ function pronunciation(x,report){
    const text=await recognizeClip(samples,say);
    if(haltMic===cancel)feedback(text);
   }catch{
-   if(haltMic===cancel)say((decoded?'本机识别加载或运行失败，请检查网络后重试。':'无法读取这段录音，请重新录制。')+'也可展开浏览器识别，另读一次。未计分。');
+   if(haltMic===cancel)say((decoded?'本机识别加载或运行失败，请检查网络后重试。':'无法读取这段录音，请重新录制。')+'录音仍可回听，未计分。');
   }finally{
    if(haltMic===cancel){haltMic=null;retry.disabled=false}
   }
@@ -1111,6 +1125,7 @@ function pronunciation(x,report){
  }
  function listen(){
   if(finishLive){finishLive();return}
+  verdict.replaceChildren();
   stop();report?.(null);
   let engine,timer;
   function end(message,abort=false){
@@ -1134,7 +1149,7 @@ function pronunciation(x,report){
    };
    engine.onerror=e=>{
     const reasons={'not-allowed':'请允许麦克风和语音识别权限。','service-not-allowed':'请检查 Siri 和语音识别设置。','no-speech':'没有听到声音。','audio-capture':'无法读取麦克风。',network:'识别服务连接失败。'};
-    end((reasons[e.error]||'浏览器识别失败。')+'可先录音，再点识别这段录音。未计分。');
+    end((reasons[e.error]||'浏览器识别失败。')+'可先录音，再点「检查我的发音」。未计分。');
    };
    engine.onend=()=>end('未识别到单词，请重试。');
    finishLive=()=>{
@@ -1144,7 +1159,7 @@ function pronunciation(x,report){
    };
    test.textContent='停止识别';say('正在启动浏览器识别…');
    timer=setTimeout(finishLive,12000);engine.start();
-  }catch{end('无法启动识别，请先录音，再点识别这段录音。',true)}
+  }catch{end('无法启动识别，请先录音，再点「检查我的发音」。',true)}
  }
  haltReplay=()=>own.pause();
 }

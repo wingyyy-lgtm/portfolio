@@ -117,6 +117,8 @@
 <div id="practice">
 <div id="daily"></div>
 <div class="row-controls"><button class="rand-btn secondary" id="study">学习单词</button><button class="rand-btn secondary" id="quiz">开始测验</button></div>
+<button id="fullQuiz" class="rand-btn wide">全部已学词测试</button>
+<div id="fullInfo" class="tiny"></div>
 <button id="oralStart" class="rand-btn secondary wide">口语跟读测验 · 自选</button>
 <p id="oralHint" class="tiny" role="status"></p>
 <div id="starter" hidden>
@@ -1416,7 +1418,7 @@ function daily(){
  const queue=active?.queue||plan();
  const names=[...new Set(queue.map(q=>q.x.w))];
  if(names.length){
-  add('strong',(active?'继续测验':'本轮测验')+' · '+names.length+' 个词','',panel);
+  add('strong',(active?'继续随机测验':'随机测验')+' · '+names.length+' 个词','',panel);
   add('div',names.join('、'),'tiny',panel);
  }
  const groups=batches();
@@ -1427,7 +1429,7 @@ function daily(){
    add('strong',( ['最近一次','上一次','上上次'][i]||'更早')+' · '+(id.startsWith('0000')?'日期未知':id.split('#')[0]),'',history);
    wordLinks(group,history);
   });
-  if(groups.length>1)add('div','新词和前两批旧词穿插练习，错题优先。每轮最多 8 道基础题。','tiny',panel);
+  if(groups.length>1)add('div','随机测验穿插新旧词，错题优先，每轮最多 8 道基础题。','tiny',panel);
  }
  const last=state.imports[0];
  add('div',last?'最近导入 '+last.date+' · '+last.list.join('、'):'此浏览器尚未导入学习记录。','tiny',panel);
@@ -1621,10 +1623,16 @@ function stats(){
  $('oralStart').hidden=!!oral||!!round;
  $('oralHint').textContent=oral?'可随时跳过，识别一致不代表发音标准。':$('silent').checked?'自习室免开口。口语测验可单独开启，不改变自习室设置。':'口语单独记录，每轮最多 5 个已学课内词。';
  $('quiz').disabled=!!round||!!oral;
- $('quiz').textContent=round?'测验中':state.active?'继续测验':'开始测验';
- $('silent').disabled=!!state.active||!!oral;
+ $('quiz').textContent=round&&!round.full?'测验中':state.active?'继续随机测验':'随机测验';
+ const full=state.fullActive;
+ $('fullQuiz').disabled=!!round||!!oral||!list.length;
+ $('fullQuiz').textContent=round?.full?'全量测试中':full?'继续全部已学词测试':'全部已学词测试';
+ $('fullInfo').textContent=!list.length?'先标记已学词，再开始全量测试。':
+  (full?'已完成 '+full.rows.filter(a=>!a.retry).length+' / '+full.total+' 个词 · '+(full.silent?'自习室':'普通模式'):
+   '共 '+list.length+' 道基础题 · 每词一次')+' · 错词另加一次复测';
+ $('silent').disabled=!!state.active||!!oral||!!round||!!full;
  $('importStart').hidden=!!round||$('practice').hidden;
- $('guide').textContent=!list.length?'学完一个词，点「标记已学习」即可测验。':list.length===1?'只测已学的词。学到两个词后开放选择题。':'只测已学习的词，每轮最多 8 道基础题，另加最多 2 道复测。';
+ $('guide').textContent=!list.length?'学完一个词，点「标记已学习」即可测验。':list.length===1?'只测已学的词。学到两个词后开放选择题。':'随机测验最多 8 道基础题和 2 道复测。全量测试覆盖所有已学词，可暂停后继续。';
 }
 let planned=null;
 function plan(prefix=[]){
@@ -1668,7 +1676,47 @@ function plan(prefix=[]){
  if(!prefix.length)planned={signature,queue:queue.slice()};
  return queue;
 }
+// Keep the random draft independent. Reconcile a paused full test by word, never by question type.
+function refreshFull(){
+ const r=state.fullActive;
+ if(!r)return;
+ const pool=known(),roster=pool.map(x=>x.w);
+ if(JSON.stringify(roster)===JSON.stringify(r.roster))return;
+ const learned=new Set(roster),answered=new Set(r.rows.filter(a=>!a.retry).map(a=>a.w));
+ const retries=r.queue.slice(r.rows.length).filter(q=>q.retry&&learned.has(q.x.w));
+ const meaning=new Set(pool.map(x=>x.zh)).size>1;
+ const counts={spell:0,meaning:0,listen:0,dict:0};
+ function question(x,m){return {x,m,id:x.w+'|'+m}}
+ const pending=mix(pool.filter(x=>!answered.has(x.w))).sort((a,b)=>Number(needs(b))-Number(needs(a))).map(x=>{
+  const modes=['spell'];
+  if(!needs(x)){
+   if(meaning)modes.push('meaning');
+   if(!r.silent&&!x.extra){
+    modes.push('dict');
+    if(pool.length>1)modes.push('listen');
+   }
+  }
+  const m=mix(modes).sort((a,b)=>counts[a]-counts[b])[0];
+  counts[m]++;
+  return question(x,m);
+ });
+ r.roster=roster;r.total=answered.size+pending.length;
+ r.queue=[...r.queue.slice(0,r.rows.length),...mix(pending),...retries];
+ if(r.queue.length===r.rows.length)archive(r);
+}
+$('fullQuiz').onclick=()=>{
+ if(round||oral||$('practice').hidden||!known().length)return;
+ closeStarter();$('imports').open=false;$('batch').open=false;
+ if(!state.fullActive){
+  state.round++;
+  state.fullActive={id:crypto.randomUUID(),full:true,silent:$('silent').checked,queue:[],rows:[],day:dayAt()};
+ }
+ refreshFull();
+ round=state.fullActive;save();
+ if(round){draw();stage.scrollIntoView({block:'start'})}
+};
 function refreshQueue(){
+ refreshFull();
  const r=state.active;
  if(!r)return;
  const roster='mix2:'+known().map(x=>x.w).join('|');
@@ -1682,16 +1730,17 @@ function refreshQueue(){
  if(!remaining.length)archive(r);
 }
 function archive(r){
- delete state.active;
+ if(r.full)delete state.fullActive;
+ else delete state.active;
  if(r.rows.length){
-  state.reports.unshift({id:crypto.randomUUID(),ts:Date.now(),day:dayAt(),at:new Date().toLocaleString('zh-CN',{timeZone:'Asia/Singapore'}),rows:r.rows});
+  state.reports.unshift({...(r.full?{full:true,total:r.total,silent:r.silent}:{}),id:r.full?r.id:crypto.randomUUID(),ts:Date.now(),day:dayAt(),at:new Date().toLocaleString('zh-CN',{timeZone:'Asia/Singapore'}),rows:r.rows});
   state.reports.length=Math.min(20,state.reports.length);historyList();
  }
 }
 function draw(){
  resetVoice();stage.replaceChildren();locked=false;stats();
  const q=round.queue[round.rows.length],{x,m}=q;
- add('div','第 '+(round.rows.length+1)+' / '+round.queue.length+' 题 · '+labels[m]+(q.retry?' · 再试一次':state.skills[q.id]?.review?' · 复习':''),'question-tags');
+ add('div',(round.full?'全部已学词 · ':'')+'第 '+(round.rows.length+1)+' / '+round.queue.length+' 题 · '+labels[m]+(q.retry?' · 再试一次':state.skills[q.id]?.review?' · 复习':''),'question-tags');
  const hearing=m==='listen'||m==='dict';
  add('h2',{meaning:x.w,spell:x.zh,listen:'你听到了哪个词？',dict:'写出听到的英文'}[m]);
  const target=m==='meaning'?x.zh:x.w;
@@ -1702,7 +1751,11 @@ function draw(){
   button(human[x.w]?'▶ 听真人发音':'▶ 听完整发音（合成）',()=>play(human[x.w]?x.w:sounds[x.w][4],note,()=>{
    enabled=true;controls.querySelectorAll('input,button').forEach(b=>b.disabled=false);
   }),stage,'rand-btn wide');
-  button('音频故障，跳过不计分',()=>submit(null));
+  if(round.full)button('音频故障，改考本词拼写',()=>{
+   if(locked||!round)return;
+   Object.assign(q,{m:'spell',id:x.w+'|spell',fallback:true});save();draw();
+  });
+  else button('音频故障，跳过不计分',()=>submit(null));
  }
  stage.append(controls);
  function submit(raw){
@@ -1716,20 +1769,21 @@ function draw(){
    s.tries=(s.tries||0)+1;s.last=state.round;s.word=x.w;
    if(!ok){
     s.errors=(s.errors||0)+1;s.review=true;s.streak=0;
-    if(!q.retry&&round.queue.length<10)round.queue.splice(round.rows.length+3,0,{...q,retry:true});
+    if(round.full&&!q.retry)round.queue.push({...q,m:'spell',id:x.w+'|spell',retry:true,fallback:false});
+    else if(!q.retry&&round.queue.length<10)round.queue.splice(round.rows.length+3,0,{...q,retry:true});
    }else if(!q.retry){
     s.streak=(s.streak||0)+1;
     if(s.streak>=2)s.review=false;
    }
   }
-  round.rows.push({retry:!!q.retry,w:x.w,m,raw,target,ok,explanation:(q.retry?'复测 · ':'')+x.zh+' · '+x.hint});
+  round.rows.push({retry:!!q.retry,w:x.w,m,raw,target,ok,explanation:(q.fallback?'音频故障改拼写 · ':'')+(q.retry?'复测 · ':'')+x.zh+' · '+x.hint});
   const done=round.rows.length===round.queue.length;
   if(done)archive(round);
   save();stage.replaceChildren();
   add('div',ok===null?'已跳过，不计分':ok?'✓ 正确 · '+x.w+' · '+x.zh:'你的回答是「'+raw+'」。再听一次，看看怎么拼。','question-tags');
   if(ok===false){
    teach(x);
-   add('p',round.queue.slice(round.rows.length).some(v=>v.id===q.id)?'本轮会再练一次。':'已记入下轮复习。','tiny');
+   add('p',round.queue.slice(round.rows.length).some(v=>round.full?v.x.w===x.w:v.id===q.id)?'本轮会再练一次。':'已记入下轮复习。','tiny');
   }
   button(done?'查看完整报告':'下一题',()=>done?finish(state.reports[0]):draw(),stage,'rand-btn wide');
  }
@@ -1743,13 +1797,26 @@ function draw(){
   for(const v of mix([...options,target]))button(v,()=>submit(v),controls,'').disabled=!enabled;
  }
 }
+function fullScores(r){
+ const first=r.rows.filter(a=>!a.retry),corrections=r.rows.filter(a=>a.retry);
+ const missed=first.filter(a=>!a.ok).map(a=>a.w);
+ const fixed=new Set(corrections.filter(a=>a.ok).map(a=>a.w));
+ const covered=new Set(first.map(a=>a.w)).size;
+ const rate=(n,d)=>d?n+'/'+d+'（'+Number((n*100/d).toFixed(1))+'%）':'无需复测';
+ return {
+  score:'首答正确率 '+rate(first.length-missed.length,first.length)+' · 纠错正确率 '+rate(fixed.size,corrections.length)+' · 词库覆盖率 '+rate(covered,r.total),
+  detail:['首答错词：'+(missed.join('、')||'无'),'未掌握词（复测仍错）：'+(missed.filter(w=>!fixed.has(w)).join('、')||'无'),
+   '已覆盖：'+first.map(a=>a.w).join('、')]
+ };
+}
 function summary(r){
+ if(r.full)return r.at+' · 全部已学词测试 · '+(r.silent?'自习室':'普通模式')+' · '+fullScores(r).score;
  const scored=r.rows.filter(a=>a.ok!==null);
  return r.at+' · '+(scored.length?scored.filter(a=>a.ok).length+'/'+scored.length:'未计分')+' · 跳过 '+(r.rows.length-scored.length);
 }
 function reportView(r,parent){
- const report=['English Lab · 第一课',summary(r),...r.rows.map((a,i)=>
-  (i+1)+'. ['+labels[a.m]+'] '+a.w+' · 回答「'+(a.raw??'跳过')+'」 · 答案 '+a.target+' · '+(a.ok===null?'未评分':a.ok?'正确':'错误')+'\n'+a.explanation)].join('\n');
+ const report=['English Lab · 第一课',summary(r),...(r.full?fullScores(r).detail:[]),...r.rows.map((a,i)=>
+  (i+1)+'. ['+(r.full?(a.retry?'纠错 · ':'首答 · '):'')+labels[a.m]+'] '+a.w+' · 回答「'+(a.raw??'跳过')+'」 · 答案 '+a.target+' · '+(a.ok===null?'未评分':a.ok?'正确':'错误')+'\n'+a.explanation)].join('\n');
  const status=add('p','','tiny',parent);
  button('复制完整报告',async()=>{
   try{await navigator.clipboard.writeText(report);status.textContent='已复制完整报告'}
@@ -1763,7 +1830,7 @@ function historyList(){
  for(const r of state.reports){const d=add('details','','',list);add('summary',summary(r),'',d);reportView(r,d)}
 }
 function finish(r){
- resetVoice();round=null;stage.replaceChildren();stats();$('silent').disabled=false;$('quiz').textContent='再测一轮';
+ resetVoice();round=null;stage.replaceChildren();stats();
  add('h2','本轮完成');add('strong',summary(r));recap(stage);reportView(r,stage);
 }
 $('study').onclick=study;
@@ -1890,6 +1957,14 @@ function mergeProgress(base,local,remote){
   if(m.review)m.streak=Math.min(a.streak||0,b.streak||0);
   out.skills[id]=m;
  }
+ const fa=local.fullActive,fb=remote.fullActive;
+ if(same(fb,base.fullActive))out.fullActive=fa;
+ else if(!same(fa,base.fullActive)&&fa&&fb&&!same(fa,fb)){
+  const longer=fa.rows.length>fb.rows.length?fa:fb,shorter=longer===fa?fb:fa;
+  if(fa.id!==fb.id||!same(shorter.rows,longer.rows.slice(0,shorter.rows.length)))throw Error('两台设备有不同的全量测试，请在原设备完成。');
+  out.fullActive=longer;
+ }
+ if(!out.fullActive||out.reports.some(r=>r.id===out.fullActive.id))delete out.fullActive;
  const a=local.active,b=remote.active;
  if(same(b,base.active))out.active=a;
  else if(!same(a,base.active)&&a&&b&&!same(a,b)){

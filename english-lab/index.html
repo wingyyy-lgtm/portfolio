@@ -116,9 +116,11 @@
 <div id="batchInfo" class="tiny" role="status"></div></details>
 <div id="practice">
 <div id="daily"></div>
-<label class="tiny"><input type="checkbox" id="silent" checked> 自习室模式 · 测验只考词义与拼写</label>
+<label class="tiny"><input type="checkbox" id="silent"> 自习室模式 · 测验只考词义与拼写</label>
 <p class="tiny">学习时可戴耳机听真人录音和合成示范，无需开口或录音。取消勾选后，下轮加入听辨、听写和随机口语。</p>
 <div class="row-controls"><button class="rand-btn secondary" id="study">学习单词</button><button class="rand-btn secondary" id="quiz">开始测验</button></div>
+<button id="withAudio" class="rand-btn wide" hidden>普通小测 · 含听力和口语</button>
+<div id="quizInfo" class="tiny" aria-live="polite"></div>
 <button id="fullQuiz" class="rand-btn wide">全部已学词测试</button>
 <div id="fullInfo" class="tiny"></div>
 <details id="targetPicker" class="sound-box">
@@ -1654,7 +1656,17 @@ function stats(){
  $('targetStart').textContent=draft?'继续定向小测':'开始定向小测';
  $('oralHint').textContent=oral?'可随时跳过，识别一致不代表发音标准。':$('silent').checked?'自习室免开口。口语测验可单独开启，不改变自习室设置。':'普通模式每 5 个不同词随机加 1 道口语，不足 5 个也抽 1 道。可跳过，成绩单独记录。';
  $('quiz').disabled=!!round||!!oral;
- $('quiz').textContent=round&&!round.full?'测验中':state.active?'继续随机测验':'随机测验';
+ const random=state.active;
+ const quiet=random?.silent??$('silent').checked;
+ $('quiz').textContent=round&&!round.full?'测验中':(random?'继续':'')+(quiet?'自习室小测':'随机测验');
+ $('withAudio').hidden=!quiet||!!oral||!!round?.full||!list.length||!!(round&&locked);
+ $('withAudio').textContent=random?'切换到听力和口语 · 保留已答题':'普通小测 · 加入听力和口语';
+ const questions=(random?.queue||plan()).filter(q=>!q.retry);
+ const spokenCount=random?.speechPlan&&!quiet?random.speechPlan.length+(random.spoken?.length||0):Math.ceil(new Set(questions.map(q=>q.x.w)).size/5);
+ const counts=m=>questions.filter(q=>q.m===m).length;
+ $('quizInfo').textContent=oral||round?.full||!questions.length?'':quiet?'自习室小测不含听力和口语。':
+  '随机小测 · '+questions.length+' 道基础题（含听辨 '+counts('listen')+'、听写 '+counts('dict')+'）＋ '+spokenCount+' 道口语'+
+  (counts('dict')||counts('listen')?'':'。当前没有可用的课内音频。');
  const full=state.fullActive;
  $('fullQuiz').disabled=!!round||!!oral||!list.length;
  $('fullQuiz').textContent=round?.full?'全量测试中':full?'继续全部已学词测试':'全部已学词测试';
@@ -1666,10 +1678,10 @@ function stats(){
  $('guide').textContent=!list.length?'学完一个词，点「标记已学习」即可测验。':list.length===1?'只测已学的词。学到两个词后开放选择题。':'随机测验最多 8 道基础题和 2 道复测。全量测试覆盖所有已学词，可暂停后继续。';
 }
 let planned=null;
-function plan(prefix=[]){
+function plan(prefix=[],silent=$('silent').checked){
  const pool=known(),modes=['spell'];
  if(pool.length>1)modes.push('meaning');
- if(!$('silent').checked){modes.push('dict');if(pool.length>1)modes.push('listen')}
+ if(!silent){modes.push('dict');if(pool.length>1)modes.push('listen')}
  const due=new Set(dueWords().map(x=>x.w));
  const signature=JSON.stringify([state.round,pool.map(x=>x.w),modes,[...due],state.skills,state.dates]);
  if(!prefix.length&&planned?.signature===signature)return planned.queue.slice();
@@ -1695,6 +1707,8 @@ function plan(prefix=[]){
     s?.review?2:!age?3:due.has(q.x.w)?4:5;
   return [count,priority,age,last,queue.filter(v=>v.m===q.m).length];
  }
+ // Reserve hearing slots even if review history ranks only written questions first.
+ const hearingOrder=silent?[]:mix(['listen','dict']);
  while(queue.length<8&&candidates.length){
   const ranks=new Map(candidates.map(q=>[q,rank(q)]));
   candidates.sort((a,b)=>{
@@ -1702,7 +1716,10 @@ function plan(prefix=[]){
    for(let i=0;i<A.length;i++)if(A[i]!==B[i])return A[i]-B[i];
    return 0;
   });
-  queue.push(candidates.shift());
+  const missing=hearingOrder.filter(m=>!queue.some(q=>q.m===m)&&candidates.some(q=>q.m===m));
+  const reserve=missing.length&&(queue.length===0||queue.length>=2||queue.length+missing.length>=8);
+  const index=reserve?candidates.findIndex(q=>q.m===missing[0]):0;
+  queue.push(candidates.splice(index,1)[0]);
  }
  if(!prefix.length)planned={signature,queue:queue.slice()};
  return queue;
@@ -1756,7 +1773,13 @@ function beginRound(r){
   const used=new Set((r.spoken||[]).map(a=>a.w));
   const available=pool.filter(w=>state.learned.includes(w)&&!used.has(w));
   const kept=(r.speechPlan||[]).filter(w=>available.includes(w));
-  r.speechPlan=[...kept,...mix(available.filter(w=>!kept.includes(w)))].slice(0,Math.max(0,Math.ceil(pool.length/5)-used.size));
+  const count=Math.max(0,Math.ceil(pool.length/5)-used.size);
+  if(!r.full&&!kept.length&&!used.size){
+   // Put one prompt early and space the next one out. Never prompt before the word is tested.
+   const early=mix(available.slice(0,Math.min(3,Math.max(1,available.length-1))))[0];
+   const late=mix(available.slice(4,7))[0];
+   r.speechPlan=[early,late].filter(Boolean).slice(0,count);
+  }else r.speechPlan=[...kept,...mix(available.filter(w=>!kept.includes(w)))].slice(0,count);
  }
  save();draw();stage.scrollIntoView({block:'start'});
 }
@@ -1781,11 +1804,11 @@ function refreshQueue(){
  if(state.targetActive)refreshFull(state.targetActive);
  const r=state.active;
  if(!r)return;
- const roster='mix2:'+known().map(x=>x.w).join('|');
+ const roster='mix3:'+known().map(x=>x.w).join('|');
  if(r.roster===roster&&r.day===dayAt())return;
  const prefix=r.queue.slice(0,r.rows.length);
  const retries=r.queue.slice(r.rows.length).filter(q=>q.retry);
- const remaining=plan(prefix).slice(prefix.filter(q=>!q.retry).length);
+ const remaining=plan(prefix,r.silent).slice(prefix.filter(q=>!q.retry).length);
  for(const q of retries)remaining.splice(Math.min(remaining.length,2),0,q);
  r.queue=[...prefix,...remaining];
  r.roster=roster;r.day=dayAt();
@@ -1946,6 +1969,16 @@ $('openImport').onclick=()=>{
 };
 $('backLearn').onclick=()=>{study();stage.scrollIntoView({block:'start'})};
 $('quiz').onclick=startQuiz;
+$('withAudio').onclick=()=>{
+ if(oral||round?.full||$('practice').hidden||!known().length)return;
+ const r=state.active;
+ if(r){
+  r.silent=false;r.roster='';
+  refreshQueue();
+ }
+ $('silent').checked=false;state.silent=false;
+ round=null;startQuiz();
+};
 function startQuiz(){
  if(round||oral||$('practice').hidden)return;
  if(!known().length){
@@ -1955,11 +1988,11 @@ function startQuiz(){
  closeStarter();$('imports').open=false;$('batch').open=false;
  if(!state.active){
   const queue=plan();state.round++;
-  state.active={id:crypto.randomUUID(),version:2,queue,rows:[],day:dayAt(),roster:'mix2:'+known().map(x=>x.w).join('|')};
+  state.active={id:crypto.randomUUID(),version:2,queue,rows:[],day:dayAt(),roster:'mix3:'+known().map(x=>x.w).join('|')};
  }
  beginRound(state.active);
 };
-$('silent').checked=state.silent??true;
+$('silent').checked=state.active?.silent??state.silent??state.fullActive?.silent??state.targetActive?.silent??false;
 $('past').append($('adHistory'),$('historyList'));
 for(const pre of $('past').querySelectorAll('pre')){
  const b=button('复制完整报告',async()=>{b.textContent=await copyText(pre.textContent)?'已复制':'请手动选择报告复制'},pre.parentElement);
@@ -2159,7 +2192,7 @@ async function syncCloud(){
    state=progress;
    words.splice(25,words.length-25,...state.extra);
    pos=Math.max(0,words.findIndex(x=>x.w===state.current));
-   $('silent').checked=state.silent??true;
+   $('silent').checked=state.active?.silent??state.silent??state.fullActive?.silent??state.targetActive?.silent??false;
    planned=null;imported();historyList();study();
   }
   localStorage.setItem(key+'-base',JSON.stringify(merged));

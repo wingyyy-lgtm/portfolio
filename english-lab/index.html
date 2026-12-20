@@ -994,7 +994,7 @@ function pronunciation(x,report){
   const raw=normalize(heard);
   const word=raw.replace(/^(?:(?:um+|uh+|erm+) )+/,'').replace(/(?: (?:um+|uh+|erm+))+$/,'');
   const variants={
-   head:['hed'],bread:['bred'],eye:['i','aye'],knee:['nee','nii'],nose:['knows','noz'],
+   head:['hed'],bread:['bred'],eye:['i','aye'],knee:['nee','nii'],nose:['knows','noz',"no's"],
    toe:['tow'],tongue:['tung'],back:['bak'],bag:['bagg'],eating:["eatin'","eatin"]
   };
   const forms=[goal,...(Object.hasOwn(variants,goal)?variants[goal]:[])];
@@ -1036,7 +1036,7 @@ function pronunciation(x,report){
   }
   if(words.some(item=>normalize(item.w)===clean))return 'different';
   if(clean.includes(' ')||targetParts.includes(clean)||forms.includes(clean.replace(/s$/,''))||
-     (goal==='tooth'&&clean==='chews'))return 'uncertain';
+     (goal==='tooth'&&['chews','cheers',"2's"].includes(clean)))return 'uncertain';
   return 'different';
  }
  function feedback(text){
@@ -1113,8 +1113,31 @@ function pronunciation(x,report){
    decoded=true;
    const segment=pcm.subarray(Math.max(0,first-3200),last+3200);
    const samples=new Float32Array(segment.length+9600);samples.set(segment,3200);
-   const text=await recognizeClip(samples,notify);
-   if(cancelCheck===cancel&&clip===recording&&box.isConnected)feedback(text);
+   const firstText=await recognizeClip(samples,notify);
+   const current=()=>cancelCheck===cancel&&clip===recording&&box.isConnected;
+   if(!current())return;
+   let text=firstText;
+   const initial=spokenText(firstText||'').replace(/’/g,"'");
+   // Recheck known transcription ambiguities on a private copy only.
+   // Do not send a target prompt or change the saved clip or its playback speed.
+   const checkTooth=x.w==='tooth'&&['cheers','chews','two','too','2',"2's"].includes(initial);
+   const checkNose=x.w==='nose'&&['noz',"no's",'knows','noes','no'].includes(initial);
+   if(checkTooth||checkNose){
+    const speeds=checkTooth?[.9,.8,.92]:[.9,.95];
+    for(const speed of speeds){
+     const length=Math.floor(segment.length/speed);
+     const slower=new Float32Array(length+9600);
+     for(let i=0;i<length;i++)slower[i+3200]=segment[Math.floor(i*speed)];
+     try{
+      const second=await recognizeClip(slower,()=>notify('正在放慢复核这段录音…'));
+      if(!current())return;
+      if(spokenText(second||'')===x.w){text=second;break}
+     }catch{break}
+    }
+   }
+   if(!current())return;
+   feedback(text);
+   if(text!==firstText)add('div','首次听到「'+firstText.trim()+'」，放慢复核后听到「'+text.trim()+'」。','tiny',verdict);
   }catch{
    if(cancelCheck===cancel){
     const reason=!decoded?'无法读取录音，请重新录制。':phase.includes('正在本机识别')?'本机识别中断，请关闭其他标签页后重试。':'识别模型未能加载，请连接稳定的 Wi-Fi 后再点一次。';

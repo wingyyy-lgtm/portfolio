@@ -1000,18 +1000,43 @@ function pronunciation(x,report){
   const forms=[goal,...(Object.hasOwn(variants,goal)?variants[goal]:[])];
   if(!word||!/[a-z]/.test(raw)||/[\[\]()]/.test(heard)||/^(?:um+|uh+|erm+|hm+)(?: (?:um+|uh+|erm+|hm+))*$/.test(raw))return 'empty';
   if(raw===goal)return 'exact';
-  if(words.some(item=>normalize(item.w)===word&&word!==goal))return 'different';
-  const clean=word.replace(/^(?:a|an|the) /,'');
-  if(forms.some(form=>form&&(word===form||clean===form||[2,3].some(n=>Array(n).fill(form).join(' ')===word))))return 'pass';
-  // Ambiguous transcripts (including known errors on the course audio) are unscored.
+  const clean=word.replace(/^(?:a|an|the) /,'').replace(/^(.+?)(?: \1){1,2}$/,'$1');
+  if(forms.includes(word)||forms.includes(clean))return 'pass';
+  // These are plausible transcripts, not measurements of individual sounds.
   const near={
-   finger:['singer'],mouth:['mouse','mou th'],tooth:['chews','too','to','two'],
-   hand:['han','and'],head:['ed','had'],bread:['red','brett'],back:['beck','buck'],
-   bag:['beg','big'],ear:['year','here'],nose:['no','noes'],throat:['throw','wrote'],
-   neck:['nick'],face:['faze','phase'],leg:['lag'],foot:['food'],chest:['chess']
+   body:['buddy','bodies'],head:['ed','had','hid'],face:['faze','phase','faith'],
+   eye:['eyes','high'],mouth:['mouse','mou th'],tooth:['too','to','two','tuth'],
+   eating:['heating','eaten'],bread:['red','brett','brad'],ear:['year','here','air'],
+   nose:['no','noes'],tongue:['ton','tang'],throat:['throw','wrote','trote'],
+   'she touches':['she touch','she touched','she touch is','she teaches'],
+   neck:['nick','nack','nek','necks'],shoulder:['soldier','sholder','shoulders'],
+   chest:['chess','jest'],back:['beck','buck','bag'],bag:['beg','big','back'],
+   arm:['harm','arms'],hand:['han','and','hands'],finger:['singer','fingers'],
+   leg:['lag','legs'],knee:['need','knees','neat'],foot:['food','fit'],toe:['told','dough']
   };
-  if(clean.includes(' ')||goal.includes(' ')||forms.includes(clean.replace(/s$/,''))||
-     (Object.hasOwn(near,goal)&&near[goal].includes(clean)))return 'uncertain';
+  if(Object.hasOwn(near,goal)&&near[goal].includes(clean))return 'basic';
+  // Also allow one common spelling substitution in an otherwise intact word
+  // or phrase, including user-added vocabulary. Don't accept arbitrary edits.
+  function closeWord(a,b){
+   if(!/^[a-z]{3,}$/.test(a)||!/^[a-z]{3,}$/.test(b))return false;
+   const pairs=[['e','i'],['ee','i'],['a','e'],['ea','ee'],['ck','k']];
+   for(const [left,right] of pairs){
+    for(const [from,to] of [[left,right],[right,left]]){
+     for(let i=a.indexOf(from);i>=0;i=a.indexOf(from,i+1)){
+      if(i>0&&i+from.length<a.length&&a.slice(0,i)+to+a.slice(i+from.length)===b)return true;
+     }
+    }
+   }
+   return a.slice(0,-1)===b.slice(0,-1)&&['dt','td','kg','gk','pb','bp','sz','zs','fv','vf'].includes(a.slice(-1)+b.slice(-1));
+  }
+  const targetParts=goal.split(' '),parts=clean.split(' ');
+  if(parts.length===targetParts.length){
+   const changes=targetParts.map((v,i)=>i).filter(i=>targetParts[i]!==parts[i]);
+   if(changes.length===1&&closeWord(targetParts[changes[0]],parts[changes[0]]))return 'basic';
+  }
+  if(words.some(item=>normalize(item.w)===clean))return 'different';
+  if(clean.includes(' ')||targetParts.includes(clean)||forms.includes(clean.replace(/s$/,''))||
+     (goal==='tooth'&&clean==='chews'))return 'uncertain';
   return 'different';
  }
  function feedback(text){
@@ -1021,16 +1046,20 @@ function pronunciation(x,report){
   if(decision==='empty'){
    verdict.textContent='没听清，未计分。请靠近麦克风，只读一次 '+x.w+'。';return;
   }
-  const match=decision==='exact'||decision==='pass';
+  const basic=decision==='basic';
+  const match=basic||decision==='exact'||decision==='pass';
   const uncertain=decision==='uncertain';
   if(!uncertain)report?.({kind:'recognition',heard,match});
   say('');
-  const title=uncertain?'再读一次 · 不扣分':match?'✓ 通过 · 能听懂':'听到了另一个词 · 再练一次';
+  const title=basic?'✓ 基本通过 · 不扣分':uncertain?'再读一次 · 不扣分':match?'✓ 通过 · 能听懂':'听到了另一个词 · 再练一次';
   add('strong',title,'',verdict);
   add('div','目标「'+x.w+'」 · 听到「'+heard+'」','',verdict);
-  const reason=uncertain?'识别结果不够明确，先听示范再试。':match?'能听出目标词就可以，不要求标准口音。':'也可能是识别误差。';
-  add('p',reason+(decision==='exact'?'':tips[x.w]||'可以慢听示范。'),'tiny',verdict);
-  if(!match&&human[x.w]){
+  const nick=basic&&x.w==='neck'&&/\bnick\b/.test(word);
+  const reason=basic?(nick?
+   'Nick 和 neck 听起来很接近。读 neck 时，嘴巴稍微张大一点，留意中间的 e。':
+   '听到的词和目标词接近，初学练习算通过。') :uncertain?'识别结果不够明确，先听示范再试。':match?'能听出目标词就可以，不要求标准口音。':'也可能是识别误差。';
+  add('p',reason+(decision==='exact'||nick?'':tips[x.w]||'可以慢听示范。'),'tiny',verdict);
+  if((basic||!match)&&human[x.w]){
    const compare=add('div','','row-controls',verdict);
    button('▶ '+x.w+' 慢听',()=>play(x.w,status,null,.7),compare);
    if(Object.hasOwn(human,word))button('▶ '+word+' 慢听',()=>play(word,status,null,.7),compare);

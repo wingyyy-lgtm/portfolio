@@ -64,9 +64,9 @@
 #batch{margin:10px 0;font-size:14px;color:#184683}
 #batch summary{font-weight:650}
 #daily .wordLinks button,#stage .sound-text{overflow-wrap:anywhere}
-#pickGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:10px 0}
-#pickGrid label{display:flex;align-items:center;gap:6px;border-radius:9px;padding:8px;background:#edf3ff;min-height:44px;overflow-wrap:anywhere;font-size:14px}
-#pickGrid input{width:18px;height:18px;flex:none;margin:0}
+#pickGrid,#targetWords{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:10px 0}
+#pickGrid label,#targetWords label{display:flex;align-items:center;gap:6px;border-radius:9px;padding:8px;background:#edf3ff;min-height:44px;overflow-wrap:anywhere;font-size:14px}
+#pickGrid input,#targetWords input{width:18px;height:18px;flex:none;margin:0}
 #quiz:not(:disabled){background:#165bea;color:white}
 #starter{margin:10px 0}
 #cloudBox{color:#184683;font-size:14px;margin:10px 0}
@@ -116,9 +116,16 @@
 <div id="batchInfo" class="tiny" role="status"></div></details>
 <div id="practice">
 <div id="daily"></div>
+<label class="tiny"><input type="checkbox" id="silent" checked> 自习室模式 · 测验只考词义与拼写</label>
+<p class="tiny">学习时可戴耳机听真人录音和合成示范，无需开口或录音。取消勾选后，下轮加入听辨、听写和随机口语。</p>
 <div class="row-controls"><button class="rand-btn secondary" id="study">学习单词</button><button class="rand-btn secondary" id="quiz">开始测验</button></div>
 <button id="fullQuiz" class="rand-btn wide">全部已学词测试</button>
 <div id="fullInfo" class="tiny"></div>
+<details id="targetPicker" class="sound-box">
+<summary>定向小测 · 自选已学词</summary>
+<div id="targetWords" class="wordLinks"></div>
+<button id="targetStart" class="rand-btn wide">开始定向小测</button>
+</details>
 <button id="oralStart" class="rand-btn secondary wide">口语跟读测验 · 自选</button>
 <p id="oralHint" class="tiny" role="status"></p>
 <div id="starter" hidden>
@@ -131,8 +138,7 @@
 </div>
 <div id="stage"></div>
 <p class="tiny" id="guide"></p>
-<label class="tiny"><input type="checkbox" id="silent" checked> 自习室模式 · 测验只考词义与拼写</label>
-<p class="tiny">学习时可戴耳机听真人录音和合成示范，无需开口或录音。取消勾选后，下轮加入听辨和听写。</p>
+
 </div>
 <p id="storageNote" role="status" class="tiny"></p>
 <details class="history"><summary>口语跟读记录 · 单独统计</summary><div id="oralLog"></div></details>
@@ -749,12 +755,19 @@ function oralDraw(){
   add('pre',done.map(spokenLine).join('\n'));
   button('返回学习',study);return;
  }
- add('div','口语跟读 · '+(oral.index+1)+' / '+oral.queue.length,'question-tags');
+ speakingQuestion(x,'口语跟读 · '+(oral.index+1)+' / '+oral.queue.length,r=>{
+  oral.rows.push(r);oral.index++;save();oralDraw();
+ });
+}
+function speakingQuestion(x,title,advance){
+ add('div',title,'question-tags');
  add('div',x.w,'sound-text');add('div',x.zh,'translation');
  const row=add('div','','row-controls'),note=add('p','','tiny');
- const source=human[x.w]?x.w:sounds[x.w][4];
+ const source=human[x.w]?x.w:sounds[x.w]?.[4];
+ if(source){
  button(human[x.w]?'▶ 真人美音':'▶ 合成示范',()=>play(source,note),row,'rand-btn');
  button('▶ 0.7×',()=>play(source,note,null,.7),row);
+ }else add('p','自添词暂无站内示范，可直接录音或跳过。','tiny');
  let attempt=null;
  const result=add('p','','tiny');result.setAttribute('role','status');
  pronunciation(x,r=>{
@@ -765,12 +778,12 @@ function oralDraw(){
  });
  const submit=button('保存本次结果并继续',()=>next(attempt),stage,'rand-btn wide');submit.disabled=true;
  button('跳过 · 不计分',()=>next({kind:'skip'}));
- button('结束跟读，返回学习',study);
+ button(round?'暂停测验，返回学习':'结束跟读，返回学习',study);
  function next(data){
-  if(!data||!oral)return;
+  if(!data||!submit.isConnected||(!oral&&!round)||$('practice').hidden)return;
   const r={...data,id:crypto.randomUUID(),day:dayAt(),ts:Date.now(),w:x.w};
   state.speakingLog=[r,...(state.speakingLog||[])].slice(0,300);
-  oral.rows.push(r);oral.index++;save();oralDraw();
+  advance(r);
  }
  stage.scrollIntoView({block:'start'});
 }
@@ -1594,7 +1607,7 @@ function study(){
     const count=known().length;
     state.active.queue=state.active.queue.filter((q,i)=>i<state.active.rows.length||
      (q.x.w!==x.w&&(count>1||!['meaning','listen'].includes(q.m))));
-    if(state.active.rows.length===state.active.queue.length)archive(state.active);
+    if(state.active.rows.length===state.active.queue.length&&!nextSpeech(state.active))archive(state.active);
    }
   }else {
    const today=dayAt();
@@ -1621,7 +1634,25 @@ function stats(){
  $('stats').textContent='已学习 '+list.length+' / '+words.length+' · 待复习 '+due.length+' 词';
  oralHistory();
  $('oralStart').hidden=!!oral||!!round;
- $('oralHint').textContent=oral?'可随时跳过，识别一致不代表发音标准。':$('silent').checked?'自习室免开口。口语测验可单独开启，不改变自习室设置。':'口语单独记录，每轮最多 5 个已学课内词。';
+ $('targetPicker').hidden=!!round||!!oral||!list.length;
+ const draft=state.targetActive;
+ $('targetPicker').querySelector('summary').textContent=draft?'继续定向小测 · '+draft.rows.length+' / '+draft.queue.length+' 题':'定向小测 · 自选已学词';
+ const picks=$('targetWords');
+ const sig=JSON.stringify([list.map(x=>x.w),draft?.id]);
+ if(picks.dataset.sig!==sig){
+  const checked=new Set([...picks.querySelectorAll(':checked')].map(c=>c.value));
+  picks.dataset.sig=sig;picks.replaceChildren();
+  for(const x of list){
+   if(draft&&!draft.selection.includes(x.w))continue;
+   const label=add('label','','tiny',picks),c=add('input','','',label);
+   c.type='checkbox';c.value=x.w;c.checked=!!draft||checked.has(x.w);c.disabled=!!draft;
+   add('span',' '+x.w+' · '+x.zh,'',label);
+  }
+ }
+ picks.onchange=()=>{$('targetStart').disabled=!picks.querySelector(':checked')};
+ picks.onchange();
+ $('targetStart').textContent=draft?'继续定向小测':'开始定向小测';
+ $('oralHint').textContent=oral?'可随时跳过，识别一致不代表发音标准。':$('silent').checked?'自习室免开口。口语测验可单独开启，不改变自习室设置。':'普通模式每 5 个不同词随机加 1 道口语，不足 5 个也抽 1 道。可跳过，成绩单独记录。';
  $('quiz').disabled=!!round||!!oral;
  $('quiz').textContent=round&&!round.full?'测验中':state.active?'继续随机测验':'随机测验';
  const full=state.fullActive;
@@ -1630,7 +1661,7 @@ function stats(){
  $('fullInfo').textContent=!list.length?'先标记已学词，再开始全量测试。':
   (full?'已完成 '+full.rows.filter(a=>!a.retry).length+' / '+full.total+' 个词 · '+(full.silent?'自习室':'普通模式'):
    '共 '+list.length+' 道基础题 · 每词一次')+' · 错词另加一次复测';
- $('silent').disabled=!!state.active||!!oral||!!round||!!full;
+ $('silent').disabled=!!state.active||!!oral||!!round||!!full||!!draft;
  $('importStart').hidden=!!round||$('practice').hidden;
  $('guide').textContent=!list.length?'学完一个词，点「标记已学习」即可测验。':list.length===1?'只测已学的词。学到两个词后开放选择题。':'随机测验最多 8 道基础题和 2 道复测。全量测试覆盖所有已学词，可暂停后继续。';
 }
@@ -1677,10 +1708,9 @@ function plan(prefix=[]){
  return queue;
 }
 // Keep the random draft independent. Reconcile a paused full test by word, never by question type.
-function refreshFull(){
- const r=state.fullActive;
+function refreshFull(r=state.fullActive){
  if(!r)return;
- const pool=known(),roster=pool.map(x=>x.w);
+ const pool=known().filter(x=>!r.selection||r.selection.includes(x.w)),roster=pool.map(x=>x.w);
  if(JSON.stringify(roster)===JSON.stringify(r.roster))return;
  const learned=new Set(roster),answered=new Set(r.rows.filter(a=>!a.retry).map(a=>a.w));
  const retries=r.queue.slice(r.rows.length).filter(q=>q.retry&&learned.has(q.x.w));
@@ -1702,7 +1732,39 @@ function refreshFull(){
  });
  r.roster=roster;r.total=answered.size+pending.length;
  r.queue=[...r.queue.slice(0,r.rows.length),...mix(pending),...retries];
- if(r.queue.length===r.rows.length)archive(r);
+ if(r.queue.length===r.rows.length&&!nextSpeech(r))archive(r);
+}
+$('targetStart').onclick=()=>{
+ if(round||oral||$('practice').hidden)return;
+ const selection=[...$('targetWords').querySelectorAll(':checked')].map(c=>c.value);
+ if(!selection.length)return;
+ closeStarter();$('imports').open=false;$('batch').open=false;
+ if(!state.targetActive){
+  state.round++;
+  state.targetActive={id:crypto.randomUUID(),full:true,selection,silent:$('silent').checked,queue:[],rows:[],day:dayAt()};
+ }
+ refreshFull(state.targetActive);
+ beginRound(state.targetActive);
+};
+function beginRound(r){
+ if(!r)return;
+ round=r;
+ r.silent??=$('silent').checked;
+ if(!r.silent){
+  // Draw only from this quiz. Persist the draw across reloads and pauses.
+  const pool=[...new Set(r.queue.filter(q=>!q.retry).map(q=>q.x.w))];
+  const used=new Set((r.spoken||[]).map(a=>a.w));
+  const available=pool.filter(w=>state.learned.includes(w)&&!used.has(w));
+  const kept=(r.speechPlan||[]).filter(w=>available.includes(w));
+  r.speechPlan=[...kept,...mix(available.filter(w=>!kept.includes(w)))].slice(0,Math.max(0,Math.ceil(pool.length/5)-used.size));
+ }
+ save();draw();stage.scrollIntoView({block:'start'});
+}
+function nextSpeech(r){
+ if(r.silent||!r.speechPlan?.length)return;
+ // Ask after the written question so that the prompt cannot give away its answer.
+ const w=r.rows.find(a=>!a.retry&&r.speechPlan.includes(a.w)&&state.learned.includes(a.w))?.w;
+ return w&&words.find(x=>x.w===w);
 }
 $('fullQuiz').onclick=()=>{
  if(round||oral||$('practice').hidden||!known().length)return;
@@ -1712,11 +1774,11 @@ $('fullQuiz').onclick=()=>{
   state.fullActive={id:crypto.randomUUID(),full:true,silent:$('silent').checked,queue:[],rows:[],day:dayAt()};
  }
  refreshFull();
- round=state.fullActive;save();
- if(round){draw();stage.scrollIntoView({block:'start'})}
+ beginRound(state.fullActive);
 };
 function refreshQueue(){
  refreshFull();
+ if(state.targetActive)refreshFull(state.targetActive);
  const r=state.active;
  if(!r)return;
  const roster='mix2:'+known().map(x=>x.w).join('|');
@@ -1727,20 +1789,32 @@ function refreshQueue(){
  for(const q of retries)remaining.splice(Math.min(remaining.length,2),0,q);
  r.queue=[...prefix,...remaining];
  r.roster=roster;r.day=dayAt();
- if(!remaining.length)archive(r);
+ if(!remaining.length&&!nextSpeech(r))archive(r);
 }
 function archive(r){
- if(r.full)delete state.fullActive;
+ if(r.selection)delete state.targetActive;
+ else if(r.full)delete state.fullActive;
  else delete state.active;
  if(r.rows.length){
-  state.reports.unshift({...(r.full?{full:true,total:r.total,silent:r.silent}:{}),id:r.full?r.id:crypto.randomUUID(),ts:Date.now(),day:dayAt(),at:new Date().toLocaleString('zh-CN',{timeZone:'Asia/Singapore'}),rows:r.rows});
+  state.reports.unshift({...(r.spoken?{spoken:r.spoken}:{}),...(r.selection?{targeted:true}:{}),...(r.full?{full:true,total:r.total,silent:r.silent}:{}),id:r.full?r.id:crypto.randomUUID(),ts:Date.now(),day:dayAt(),at:new Date().toLocaleString('zh-CN',{timeZone:'Asia/Singapore'}),rows:r.rows});
   state.reports.length=Math.min(20,state.reports.length);historyList();
  }
 }
 function draw(){
  resetVoice();stage.replaceChildren();locked=false;stats();
+ const prompt=nextSpeech(round);
+ if(prompt){
+  const current=round;
+  return speakingQuestion(prompt,'随机口语 · 另计成绩 · 已答 '+round.rows.length+' / '+round.queue.length+' 题',r=>{
+   current.speechPlan=current.speechPlan.filter(w=>w!==r.w);
+   (current.spoken??=[]).push({...r,after:current.rows.length});
+   const done=current.rows.length===current.queue.length&&!nextSpeech(current);
+   if(done)archive(current);
+   save();if(done)finish(state.reports[0]);else draw();
+  });
+ }
  const q=round.queue[round.rows.length],{x,m}=q;
- add('div',(round.full?'全部已学词 · ':'')+'第 '+(round.rows.length+1)+' / '+round.queue.length+' 题 · '+labels[m]+(q.retry?' · 再试一次':state.skills[q.id]?.review?' · 复习':''),'question-tags');
+ add('div',(round.selection?'定向小测 · ':round.full?'全部已学词 · ':'')+'第 '+(round.rows.length+1)+' / '+round.queue.length+' 题 · '+labels[m]+(q.retry?' · 再试一次':state.skills[q.id]?.review?' · 复习':''),'question-tags');
  const hearing=m==='listen'||m==='dict';
  add('h2',{meaning:x.w,spell:x.zh,listen:'你听到了哪个词？',dict:'写出听到的英文'}[m]);
  const target=m==='meaning'?x.zh:x.w;
@@ -1777,7 +1851,7 @@ function draw(){
    }
   }
   round.rows.push({retry:!!q.retry,w:x.w,m,raw,target,ok,explanation:(q.fallback?'音频故障改拼写 · ':'')+(q.retry?'复测 · ':'')+x.zh+' · '+x.hint});
-  const done=round.rows.length===round.queue.length;
+  const done=round.rows.length===round.queue.length&&!nextSpeech(round);
   if(done)archive(round);
   save();stage.replaceChildren();
   add('div',ok===null?'已跳过，不计分':ok?'✓ 正确 · '+x.w+' · '+x.zh:'你的回答是「'+raw+'」。再听一次，看看怎么拼。','question-tags');
@@ -1793,7 +1867,8 @@ function draw(){
   const b=button('提交',()=>{if(input.value.trim())submit(input.value)},controls,'rand-btn');b.disabled=!enabled;
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)b.click()};
  }else{
-  const options=mix([...new Set(known().map(v=>m==='meaning'?v.zh:v.w).filter(v=>v!==target))]).slice(0,3);
+  const choices=round.selection?known().filter(v=>round.selection.includes(v.w)):known();
+  const options=mix([...new Set(choices.map(v=>m==='meaning'?v.zh:v.w).filter(v=>v!==target))]).slice(0,3);
   for(const v of mix([...options,target]))button(v,()=>submit(v),controls,'').disabled=!enabled;
  }
 }
@@ -1810,12 +1885,16 @@ function fullScores(r){
  };
 }
 function summary(r){
- if(r.full)return r.at+' · 全部已学词测试 · '+(r.silent?'自习室':'普通模式')+' · '+fullScores(r).score;
+ if(r.full)return r.at+(r.targeted?' · 定向小测 · ':' · 全部已学词测试 · ')+(r.silent?'自习室':'普通模式')+' · '+fullScores(r).score;
  const scored=r.rows.filter(a=>a.ok!==null);
  return r.at+' · '+(scored.length?scored.filter(a=>a.ok).length+'/'+scored.length:'未计分')+' · 跳过 '+(r.rows.length-scored.length);
 }
 function reportView(r,parent){
- const report=['English Lab · 第一课',summary(r),...(r.full?fullScores(r).detail:[]),...r.rows.map((a,i)=>
+ const speech=r.spoken||[];
+ const checked=speech.filter(a=>a.kind==='recognition');
+ const oralLines=speech.length?['随机口语（单独统计） · 共 '+speech.length+' 题'+(checked.length?' · 识别通过 '+checked.filter(a=>a.match).length+' / '+checked.length:'')+' · 跳过 '+speech.filter(a=>a.kind==='skip').length,
+  ...speech.map(a=>'第 '+a.after+' 题后 · '+spokenLine(a))]:[];
+ const report=['English Lab · 第一课',summary(r),...oralLines,...(r.full?fullScores(r).detail:[]),...r.rows.map((a,i)=>
   (i+1)+'. ['+(r.full?(a.retry?'纠错 · ':'首答 · '):'')+labels[a.m]+'] '+a.w+' · 回答「'+(a.raw??'跳过')+'」 · 答案 '+a.target+' · '+(a.ok===null?'未评分':a.ok?'正确':'错误')+'\n'+a.explanation)].join('\n');
  const status=add('p','','tiny',parent);
  button('复制完整报告',async()=>{
@@ -1878,7 +1957,7 @@ function startQuiz(){
   const queue=plan();state.round++;
   state.active={id:crypto.randomUUID(),version:2,queue,rows:[],day:dayAt(),roster:'mix2:'+known().map(x=>x.w).join('|')};
  }
- round=state.active;save();draw();stage.scrollIntoView({block:"start"});
+ beginRound(state.active);
 };
 $('silent').checked=state.silent??true;
 $('past').append($('adHistory'),$('historyList'));
@@ -1957,23 +2036,19 @@ function mergeProgress(base,local,remote){
   if(m.review)m.streak=Math.min(a.streak||0,b.streak||0);
   out.skills[id]=m;
  }
- const fa=local.fullActive,fb=remote.fullActive;
- if(same(fb,base.fullActive))out.fullActive=fa;
- else if(!same(fa,base.fullActive)&&fa&&fb&&!same(fa,fb)){
-  const longer=fa.rows.length>fb.rows.length?fa:fb,shorter=longer===fa?fb:fa;
-  if(fa.id!==fb.id||!same(shorter.rows,longer.rows.slice(0,shorter.rows.length)))throw Error('两台设备有不同的全量测试，请在原设备完成。');
-  out.fullActive=longer;
+ for(const field of ['fullActive','targetActive','active']){
+  const a=local[field],b=remote[field],prev=base[field];
+  if(same(b,prev))out[field]=a;
+  else if(!same(a,prev)&&a&&b&&!same(a,b)){
+   const count=r=>r.rows.length+(r.spoken?.length||0);
+   const longer=count(a)>count(b)?a:b,shorter=longer===a?b:a;
+   const prefix=k=>same(shorter[k]||[],(longer[k]||[]).slice(0,shorter[k]?.length||0));
+   if(a.id!==b.id||!prefix('rows')||!prefix('spoken'))throw Error('两台设备有不同的未完成测验，请先分别完成，记录会保留在本机。');
+   out[field]=longer;
+  }
+  if(!out[field]||out.reports.some(r=>r.id===out[field].id))delete out[field];
  }
- if(!out.fullActive||out.reports.some(r=>r.id===out.fullActive.id))delete out.fullActive;
- const a=local.active,b=remote.active;
- if(same(b,base.active))out.active=a;
- else if(!same(a,base.active)&&a&&b&&!same(a,b)){
-  const longer=a.rows.length>b.rows.length?a:b,shorter=longer===a?b:a;
-  if(!same(shorter.rows,longer.rows.slice(0,shorter.rows.length)))throw Error('两台设备有不同的未完成测验，请先分别完成，记录会保留在本机。');
-  out.active=longer;
- }
- if(!out.active)delete out.active;
- else if(out.active.queue.slice(out.active.rows.length).some(q=>!out.learned.includes(q.x.w)))throw Error('未完成测验包含已撤销的词，请先在原设备完成。');
+ if(out.active?.queue.slice(out.active.rows.length).some(q=>!out.learned.includes(q.x.w)))throw Error('未完成测验包含已撤销的词，请先在原设备完成。');
  const t=local.time,u=remote.time;
  if(t||u){
   const day=[t?.day,u?.day].filter(Boolean).sort().pop();

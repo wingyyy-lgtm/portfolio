@@ -81,11 +81,63 @@
 .checkProgress:not(:empty){padding:10px 12px;background:#eef4ff;color:#193a70;font-size:15px;line-height:1.55;border-radius:10px;margin:8px 0}
 .voiceResult:not(:empty){margin:10px 0;padding:12px;border-radius:12px;background:#edf4ff;color:#18385d;line-height:1.65}
 .voiceResult p{margin:5px 0 0}
-</style></head><body><main><div style="font-size:12px;letter-spacing:.14em;font-weight:850;color:#5d718f">ENGLISH LAB · LISTENING</div><h1>Hi</h1><p class="sub">先听、再看、跟着拼。一次学一个词就好。</p>
+
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.brand h1{margin:0;color:#165bea}
+.brand span{font-size:12px;font-weight:750;letter-spacing:.14em;color:#536986}
+#course .tiny:empty{margin:0}
+#stage,.tools,.lessonPair>*{min-width:0;overflow-wrap:anywhere}
+#stage{scroll-margin-top:16px}
+#stage:has(>select)>.row-controls:last-of-type button{padding:10px 5px;min-width:70px}
+#daily .wordLinks{max-height:180px;overflow:auto}
+#course .lessonPair .sound-box{margin-top:6px}
+@media(min-width:960px){
+ body{padding:16px 24px}
+ main{max-width:1240px}
+ .brand{margin:0 0 10px 4px}
+ #course{padding:20px 24px}
+ .lessonHead,.accountBar{display:flex;align-items:center;gap:12px 24px;flex-wrap:wrap}
+ .lessonHead .adaptive-head{margin-right:auto}
+ .lessonHead #stats,#course .accountBar details,#course .accountBar #imports{margin:0}
+ #course .accountBar{padding:10px 0;border-bottom:1px solid #dfe6f0;gap:10px 22px}
+ #course .accountBar details[open]{flex-basis:100%}
+ #course .accountBar details[open] summary{margin-bottom:8px}
+ #cloudStatus{flex:1;min-width:150px}
+ #practice:not([hidden]){display:grid;grid-template-columns:clamp(284px,27vw,340px) minmax(0,1fr);gap:24px;padding-top:18px}
+ .tools{border-right:1px solid #dfe6f0;padding-right:20px}
+ #daily,#daily>:first-child{margin-top:0}
+ #daily{margin-bottom:12px}
+ #course .tools .rand-btn{padding:9px 8px;min-height:42px}
+ #course .tools .tiny{line-height:1.5}
+ #targetPicker{margin:10px 0 0;padding:9px 12px;font-size:14px}
+ #targetWords,#pickGrid{max-height:300px;overflow:auto}
+ #course #stage select{margin:0;padding:10px 12px}
+ #stage:has(>select)>.question-tags{margin:8px 0 0;text-align:center}
+ #course #stage .sound-text{font-size:38px;padding:4px 0}
+ #course #stage .translation{margin-bottom:10px}
+ #stage .choice-list:not(:has(input)){grid-template-columns:repeat(2,minmax(0,1fr))}
+ #stage .choice-list button:last-child:nth-child(odd){grid-column:1/-1}
+ #stage .row-controls{margin:9px 0}
+ #stage>.wide+.rand-btn:not(.wide){margin-top:8px}
+ #stage>.wide+.row-controls{gap:10px}
+
+ #course #stage .rand-btn{min-height:42px;padding:10px 14px}
+ #course #stage .speechPanel{padding:9px 14px;margin:10px 0}
+ #course .history{margin-top:13px;padding-top:12px}
+}
+@media(min-width:1060px){
+ .lessonPair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+ #course .lessonPair .voices,#course .lessonPair .sound-box{margin:0;padding:14px;line-height:1.55}
+ #course .lessonPair .voices .sources>*{padding:8px 9px}
+ .lessonPair:has(iframe){grid-template-columns:1fr}
+}
+</style></head><body><main><header class="brand"><h1>Hi</h1><span>ENGLISH LAB</span></header>
 <section class="card" id="course">
+<div class="lessonHead">
 <div class="adaptive-head"><strong>第一课 · 身体部位与日常用语</strong><span class="tiny" id="wordCount">课内 25 项</span></div>
 <p class="tiny" id="stats"></p>
 <div class="tiny" id="timer"></div>
+</div><div class="accountBar">
 <details id="cloudBox"><summary id="cloudTitle">手机和电脑同步 · 登录</summary>
 <div id="loginPanel">
 <p class="tiny">第一次请注册并验证邮箱。两台设备用同一账号登录。同步本课词库、学习进度、答题记录、已保存的口语结果和练习时间。录音不上传到同步服务。</p>
@@ -102,22 +154,23 @@
 </div>
 </details>
 <div id="cloudStatus" role="status" class="tiny"></div>
-<details id="imports"><summary>导入 ChatGPT 语音学习记录</summary>
+<details id="imports"><summary>导入 ChatGPT 记录</summary>
 <p class="tiny">选择记录文件，或按模板粘贴文字。登录后会同步到本人账号。导入的词会加入已学，成绩按原始汇总保存，发音保持未验证。</p>
 <input type="file" id="file" accept=".txt,text/plain" aria-label="选择学习记录">
 <textarea class="typed" id="entry" rows="8" maxlength="4000" aria-label="语音学习记录" placeholder="日期：年-月-日&#10;已学：用英文逗号分隔&#10;词义：正确数/总题数"></textarea>
 <div class="row-controls"><button class="rand-btn secondary" id="sample">填写模板</button><button class="rand-btn" id="importBtn">确认导入</button></div>
 <button id="importStart" class="rand-btn wide">确认导入并开始测验</button>
 <p id="importInfo" role="status" class="tiny"></p></details>
-<details id="batch"><summary>＋ 批量添加预习词或已学词</summary>
+<details id="batch"><summary>批量加词</summary>
 <p class="tiny">课内词用逗号分隔。课外词每行写英文和中文，如 apple 苹果。已有词会保留，登录后同步。</p>
 <textarea class="typed" rows="3" id="newWords" aria-label="批量单词" maxlength="2500" placeholder="body, face, mouth&#10;apple 苹果"></textarea>
 <div class="row-controls"><button id="addPreview" class="rand-btn secondary">加入预习</button><button id="addKnown" class="rand-btn">已学过，加入测验</button></div>
 <div id="batchInfo" class="tiny" role="status"></div></details>
-<div id="practice">
+</div><div id="practice">
+<div class="tools">
 <div id="daily"></div>
 <label class="tiny"><input type="checkbox" id="silent"> 自习室模式 · 测验只考词义与拼写</label>
-<p class="tiny">学习时可戴耳机听真人录音和合成示范，无需开口或录音。取消勾选后，下轮加入听辨、听写和随机口语。</p>
+
 <div class="row-controls"><button class="rand-btn secondary" id="study">学习单词</button><button class="rand-btn secondary" id="quiz">开始测验</button></div>
 <button id="withAudio" class="rand-btn wide" hidden>普通小测 · 含听力和口语</button>
 <div id="quizInfo" class="tiny" aria-live="polite"></div>
@@ -138,8 +191,8 @@
 <button class="rand-btn wide" id="startPicked" disabled>请先选择已学词</button>
 <button class="rand-btn secondary wide" id="backLearn">先去学习</button>
 </div>
+<p class="tiny" id="guide"></p></div>
 <div id="stage"></div>
-<p class="tiny" id="guide"></p>
 
 </div>
 <p id="storageNote" role="status" class="tiny"></p>
@@ -652,8 +705,8 @@ const tips={
  toe:'oe 一起读，嘴唇逐渐收圆。最后不用再加一声。'
 };
 let closeExample=null;
-function voices(x){
- const box=add('div','','voices');
+function voices(x,parent=stage){
+ const box=add('div','','voices',parent);
  add('strong','真人美音','',box);
  if(human[x.w]){
   const row=add('div','','row-controls',box);
@@ -673,7 +726,7 @@ function voices(x){
   link('剑桥 · '+w,'https://dictionary.cambridge.org/pronunciation/english/'+w);
  const toggle=button('▶ 听美式例句',openExample,links,'');
  link('YouGlish','https://youglish.com/pronounce/'+word+'/english/us');
- add('div',(phrase?'剑桥分开听 she 和原形 touch，完整短语听例句。':'剑桥页面点 US 喇叭听整词，往下可分音听。')+'例句只需听出 '+x.w+'。','tiny',box);
+ if(phrase)add('div','剑桥分开听，例句听整句。','tiny',box);
  if(human[x.w]){
   const d=add('details','','tiny',box);add('summary','录音来源与许可','',d);
   const src=add('a','En-us-'+x.w+'.ogg ↗','',d);
@@ -965,7 +1018,7 @@ function pronunciation(x,report){
  box.classList.add('speechPanel');
  add('summary','口语跟读 · 录音对照','',box);
  box.open=!!report;
- add('p','先听示范，点录音后读 '+x.w+'。读完点停止，再用播放条回听。最多 10 秒，仅留在本页，换词清除。不会自动识别或评分。','tiny',box);
+ add('p','录音时读 '+x.w+'。最多 10 秒，换词清除，不自动识别。','tiny',box);
  const row=add('div','','row-controls',box);
  const record=button('🎙 录下我读的声音',capture,row,'rand-btn');
  const replay=button('听我的录音',()=>{stop();sessionMode('playback');own.muted=false;if(own.readyState)own.currentTime=0;own.play().catch(()=>say('回放失败，请重新录音。'))},row);
@@ -1385,16 +1438,17 @@ function teach(x){
  }
  const [l,a,m,b,p,n]=sounds[x.w];
  add('div',x.w,'sound-text');add('div',x.zh,'translation');
- voices(x);
- add('div',human[x.w]?'拼读辅助 · 以下为合成音':'以下为合成示范 · 整词与拼读','tiny');
- const row=add('div','','row-controls');
- const note=add('div','','tiny');note.setAttribute('role','status');
+ const pair=add('div','','lessonPair');
+ voices(x,pair);
+ const box=add('div','','sound-box',pair);
+ add('strong',n===1?'整体听 · 合成音':'自然拼读 · 合成音','',box);
+ const row=add('div','','row-controls',box);
+ const note=add('div','','tiny',box);note.setAttribute('role','status');
  if(!human[x.w]){
   button('▶ 完整发音',()=>play(p,note),row,'rand-btn');
   button('▶ 慢速 0.7×',()=>play(p,note,null,0.7),row);
  }else row.remove();
- const box=add('div','','sound-box');
- add('strong',n===1?'整体听，再听一遍': '从短到长，听完整词','',box);
+
  add('div',n===1?'整个词读一拍。先慢听，再听正常语速。':
   [l,...(n===3?[m]:[]),x.w].join(' → '),'path',box);
  add('div',tips[x.w],'tiny',box);
@@ -1405,7 +1459,7 @@ function teach(x){
   button('▶ 慢听＋原速',()=>play(p,note,()=>play(p,note),0.7),steps,'rand-btn');
  }else button('▶ 合音示范',()=>play(x.w+'blend',note),steps,'rand-btn');
  const detail=add('details','','tiny',box);
- add('summary','音标与拼读说明（选看）','',detail);
+ add('summary','音标与说明','',detail);
  add('div','/'+x.ipa+'/  '+x.hint,'',detail);
  pronunciation(x);
 }
@@ -1505,13 +1559,13 @@ function showWord(x){
 }
 function wordLinks(group,parent){
  const row=add('div','','wordLinks',parent);
- for(const x of group)button(x.w+ (needs(x)?' · 错题或待练':''),()=>showWord(x),row);
+ for(const x of group)button(x.w+ (needs(x)?' · 待练':''),()=>showWord(x),row);
 }
 function previewWords(panel){
  const targets=upcoming();
  if(!targets.length)return;
- add('strong','下一组预习 · 自选学习','',panel);
- add('div','点词听发音，标记已学习后自动加入测验。','tiny',panel);
+ add('strong','下一组预习','',panel);
+
  const row=add('div','','wordLinks',panel);
  for(const x of targets)button(x.w+' · '+x.zh,()=>showWord(x),row);
  if(state.upcoming.length>5)add('div','另有 '+(state.upcoming.length-5)+' 个排队预习，学完会自动补上。','tiny',panel);
@@ -1521,7 +1575,7 @@ function daily(){
  if(oral)return;
  if(round){
   const details=add('details','','',panel);
-  add('summary','暂停测验去预习 · 已提交的答案会保留','',details);
+  add('summary','暂停并预习（保留进度）','',details);
   previewWords(details);
   if(!details.querySelector('button'))details.remove();
   return;
@@ -1537,7 +1591,7 @@ function daily(){
  const groups=batches();
  if(groups.length){
   const history=add('details','','',panel);
-  add('summary','累计已学 '+known().length+' 个 · 查看各批单词','',history);
+  add('summary','按批次查看已学词','',history);
   groups.forEach(([id,group],i)=>{
    add('strong',( ['最近一次','上一次','上上次'][i]||'更早')+' · '+(id.startsWith('0000')?'日期未知':id.split('#')[0]),'',history);
    wordLinks(group,history);
@@ -1545,8 +1599,8 @@ function daily(){
   if(groups.length>1)add('div','随机测验穿插新旧词，错题优先，每轮最多 8 道基础题。','tiny',panel);
  }
  const last=state.imports[0];
- add('div',last?'最近导入 '+last.date+' · '+last.list.join('、'):'此浏览器尚未导入学习记录。','tiny',panel);
- const hint=add('div',owner?'账号进度以同步状态为准。':'未登录时只保存在本浏览器。','tiny',panel);
+ if(last)add('div','最近导入 '+last.date+' · '+last.list.length+' 词','tiny',panel);
+ const hint=add('div','','tiny',panel);
  button('补充已学记录',()=>{$('imports').open=true;entry.focus()},hint,'importLink');
  if(due.length){
   add('strong','先复习','',panel);
@@ -1694,7 +1748,7 @@ function study(){
  function go(i){pos=(i+words.length)%words.length;state.current=words[pos].w;save();study()}
  sel.onchange=()=>go(sel.selectedIndex);
  const x=words[pos];
- add('div',state.learned.includes(x.w)?'复习 · 先回想，再听发音':'预习与学习 · 看词义，听完整发音，再分段听','question-tags');
+ add('div',state.learned.includes(x.w)?'复习':'预习','question-tags');
  teach(x);
  if(state.learned.includes(x.w)&&dueWords().includes(x)&&state.reviewed[x.w]!==dayAt()){
   button('今天已复习',()=>{state.reviewed[x.w]=dayAt();save();study()},stage,'rand-btn secondary wide');
@@ -1720,9 +1774,9 @@ function study(){
  },stage,marked?'rand-btn secondary wide':'rand-btn wide');
  const nav=add('div','','row-controls');
  button('上一词',()=>go(pos-1),nav);button('下一词',()=>go(pos+1),nav);
- button('还不熟，加入复习',()=>{
+ button('加入复习',()=>{
   const s=state.skills[x.w+'|meaning']??={};s.review=true;s.streak=0;save();study();
- });
+ },nav);
  if(state.skills[x.w+'|meaning']?.review)add('p',marked?'已加入词义复习。':'已记下，标记已学习后才会出题。','tiny');
  stats();
 }
@@ -1752,7 +1806,7 @@ function stats(){
  picks.onchange=()=>{$('targetStart').disabled=!picks.querySelector(':checked')};
  picks.onchange();
  $('targetStart').textContent=draft?'继续定向小测':'开始定向小测';
- $('oralHint').textContent=oral?'可随时跳过，识别一致不代表发音标准。':$('silent').checked?'自习室免开口。口语测验可单独开启，不改变自习室设置。':'普通模式每 5 个不同词随机加 1 道口语，不足 5 个也抽 1 道。口语错词优先，保存不一致的结果后本轮复测一次。可跳过，单独计分。';
+ $('oralHint').textContent=oral?'可随时跳过，识别一致不代表发音标准。':$('silent').checked?'自习室可单独练口语。':'口语可跳过，错词优先复测。';
  $('quiz').disabled=!!round||!!oral;
  const random=state.active;
  const quiet=random?.silent??$('silent').checked;
@@ -1763,7 +1817,7 @@ function stats(){
  const spokenCount=random?.speechPlan&&!quiet?random.speechPlan.length+(random.spoken?.length||0):Math.ceil(new Set(questions.map(q=>q.x.w)).size/5);
  const counts=m=>questions.filter(q=>q.m===m).length;
  $('quizInfo').textContent=oral||round?.full||!questions.length?'':quiet?'自习室小测不含听力和口语。':
-  '随机小测 · '+questions.length+' 道基础题（含听辨 '+counts('listen')+'、听写 '+counts('dict')+'）＋ '+spokenCount+' 道口语'+
+  questions.length+' 题（听辨 '+counts('listen')+'、听写 '+counts('dict')+'）＋口语 '+spokenCount+
   (counts('dict')||counts('listen')?'':'。当前没有可用的课内音频。');
  const full=state.fullActive;
  $('fullQuiz').disabled=!!round||!!oral||!list.length;
@@ -1773,7 +1827,7 @@ function stats(){
    '共 '+list.length+' 道基础题 · 每词一次')+' · 错词另加一次复测';
  $('silent').disabled=!!state.active||!!oral||!!round||!!full||!!draft;
  $('importStart').hidden=!!round||$('practice').hidden;
- $('guide').textContent=!list.length?'学完一个词，点「标记已学习」即可测验。':list.length===1?'只测已学的词。学到两个词后开放选择题。':'随机测验最多 8 道基础题和 2 道复测。全量测试覆盖所有已学词，可暂停后继续。';
+ $('guide').textContent=!list.length?'学完一个词，点「标记已学习」即可测验。':list.length===1?'只测已学的词。学到两个词后开放选择题。':'';
 }
 let planned=null;
 function plan(prefix=[],silent=$('silent').checked){
@@ -2125,7 +2179,7 @@ function tick(){
  }
  lastTick=now;
  const expired=clock.used>=1800000;
- $('timer').textContent=expired?'今天已练习 30 分钟，进度已保留。明天继续。':'今天已练 '+Math.floor(clock.used/60000)+' / 30 分钟 · 随时可停';
+ $('timer').textContent=expired?'今天已练习 30 分钟，进度已保留。明天继续。':'今日 '+Math.floor(clock.used/60000)+' / 30 分钟';
  if(expired)stop();
  $('practice').hidden=expired;
  $('importStart').hidden=expired||!!round;

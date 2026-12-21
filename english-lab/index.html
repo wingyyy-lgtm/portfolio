@@ -1781,7 +1781,8 @@ function plan(prefix=[],silent=$('silent').checked){
  if(pool.length>1)modes.push('meaning');
  if(!silent){modes.push('dict');if(pool.length>1)modes.push('listen')}
  const due=new Set(dueWords().map(x=>x.w));
- const signature=JSON.stringify([state.round,pool.map(x=>x.w),modes,[...due],state.skills,state.dates]);
+ const oralDue=new Set(silent?[]:pool.filter(x=>speechPriority(x.w)<2).map(x=>x.w));
+ const signature=JSON.stringify([[...oralDue],state.round,pool.map(x=>x.w),modes,[...due],state.skills,state.dates]);
  if(!prefix.length&&planned?.signature===signature)return planned.queue.slice();
  const queue=prefix.filter(q=>!q.retry);
  const taken=new Set(queue.map(q=>q.id));
@@ -1791,7 +1792,6 @@ function plan(prefix=[],silent=$('silent').checked){
  const groups=batches().map(([id])=>id);
  const previous=new Set(groups.slice(1,3));
  const latest=groups[0];
- const oralDue=new Set(silent?[]:pool.filter(x=>speechPriority(x.w)<2).map(x=>x.w));
  const lastSeen=new Map(pool.map(x=>[x.w,Math.max(...modes.map(m=>state.skills[x.w+'|'+m]?.last||0))]));
 
  function rank(q){

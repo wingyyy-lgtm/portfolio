@@ -91,6 +91,38 @@
 #stage:has(>select)>.row-controls:last-of-type button{padding:10px 5px;min-width:70px}
 #daily .wordLinks{max-height:180px;overflow:auto}
 #course .lessonPair .sound-box{margin-top:6px}
+
+#mobileTools{display:none}
+@media(max-width:959px){
+ body{padding:6px 10px 24px}
+ .brand{margin:0 4px 5px;gap:9px}
+ .brand h1{font-size:23px}
+ #mobileTools{display:block;margin-left:auto;background:none;border:0;color:#174da4;font:inherit;font-size:14px;font-weight:650;min-height:40px;padding:4px 6px;cursor:pointer}
+ body:has(#practice[hidden]) #mobileTools{display:none}
+ #course{display:flex;flex-direction:column;padding:12px;border-radius:17px}
+ .lessonHead{order:-3;display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:3px 6px}
+ .lessonHead .adaptive-head{width:100%;flex-wrap:wrap;gap:2px 6px}
+ .lessonHead .adaptive-head strong{font-size:14px}
+ #course .lessonHead .tiny{font-size:12px;margin:0}
+ #practice:not([hidden]){display:flex;flex-direction:column;order:-1;min-width:0}
+ .accountBar:has(#imports.fromLink[open]){order:-2}
+ #stage{order:-1;scroll-margin-top:8px}
+ .tools{scroll-margin-top:8px;border-top:1px solid #e0e7f2;margin-top:10px;padding-top:4px}
+ #course #stage select{padding:9px 12px;margin:8px 0 4px;min-height:42px}
+ #stage:has(>select)>.question-tags{text-align:center;margin:2px 0}
+ #course #stage .sound-text{font-size:30px;padding:2px 0;letter-spacing:.04em}
+ #stage .translation{font-size:17px}
+ #course .lessonPair .voices,#course .lessonPair .sound-box,#course #stage>.speechPanel{padding:10px;margin:8px 0 0;line-height:1.45}
+ #course .lessonPair .row-controls,#stage:has(>select)>.row-controls{margin:6px 0;gap:6px}
+ #course .lessonPair .sources{margin:6px 0 3px;gap:5px}
+ #course .lessonPair .sources>*{font-size:13px;padding:8px 7px}
+ #course .lessonPair .voices .row-controls button{padding:9px 4px;min-height:44px}
+ #course .lessonPair .rand-btn,#stage:has(>select)>.rand-btn,#stage:has(>select)>.row-controls button{min-height:44px;padding:9px 5px}
+ #course .lessonPair .path{margin:2px 0}
+ #course #stage>.speechPanel:not([open]){padding:4px 10px}
+ #course #stage>.speechPanel>summary{min-height:36px}
+ #stage:has(>select)>.wide{margin-top:7px}
+}
 @media(min-width:960px){
  body{padding:16px 24px}
  main{max-width:1240px}
@@ -131,7 +163,7 @@
  #course .lessonPair .voices .sources>*{padding:8px 9px}
  .lessonPair:has(iframe){grid-template-columns:1fr}
 }
-</style></head><body><main><header class="brand"><h1>Hi</h1><span>ENGLISH LAB</span></header>
+</style></head><body><main><header class="brand"><h1>Hi</h1><span>ENGLISH LAB</span><button type="button" id="mobileTools">预习与测验 ↓</button></header>
 <section class="card" id="course">
 <div class="lessonHead">
 <div class="adaptive-head"><strong>第一课 · 身体部位与日常用语</strong><span class="tiny" id="wordCount">课内 25 项</span></div>
@@ -1554,8 +1586,13 @@ function dueWords(){
   (!state.reviewed[x.w]||state.reviewed[x.w]<=state.dates[x.w])))
  .sort((a,b)=>Number(needs(b))-Number(needs(a))||Number(state.dates[b.w]===yesterday)-Number(state.dates[a.w]===yesterday));
 }
+function mobileStudy(){
+ study();
+ if(matchMedia('(max-width:959px)').matches)stage.scrollIntoView({block:'start'});
+}
+$('mobileTools').onclick=()=>document.querySelector('#practice .tools').scrollIntoView({block:'start'});
 function showWord(x){
- pos=words.indexOf(x);state.current=x.w;save();study();
+ pos=words.indexOf(x);state.current=x.w;save();mobileStudy();
 }
 function wordLinks(group,parent){
  const row=add('div','','wordLinks',parent);
@@ -1730,6 +1767,7 @@ function importLink(){
  if(!location.hash.startsWith('#record='))return;
  const token=location.hash.slice(8);
  history.replaceState(null,'',location.pathname+location.search);
+ $('imports').classList.add('fromLink');
  $('imports').open=true;
  try{
   if(token.length>16000||!/^[A-Za-z0-9_-]+$/.test(token))throw Error();
@@ -2097,7 +2135,7 @@ function finish(r){
  resetVoice();round=null;stage.replaceChildren();stats();
  add('h2','本轮完成');add('strong',summary(r));recap(stage);reportView(r,stage);
 }
-$('study').onclick=study;
+$('study').onclick=mobileStudy;
 $('silent').onchange=()=>{state.silent=$('silent').checked;save()};
 function closeStarter(){
  $('starter').hidden=true;stage.hidden=false;

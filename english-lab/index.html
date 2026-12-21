@@ -721,11 +721,18 @@ function oralReview(w){
  }
  return false;
 }
+function needsSpeechRetry(r){
+ return r?.kind==='recognition'&&r.match===false||r?.kind==='assessment'&&r.focus?.length>0;
+}
+function speechPriority(w){
+ const last=state.speakingLog?.find(r=>r.w===w&&r.kind!=='skip');
+ return oralReview(w)?0:needsSpeechRetry(last)?1:!last?2:3;
+}
 function spokenLine(r){
  const info=r.kind==='skip'?'跳过 · 未计分':r.kind==='recognition'?
   '仅语音识别 · 听到「'+r.heard+'」 · '+(r.match?'一致':'不一致')+' · 未评发音':
   'Azure 发音准确度 '+r.accuracy+'/100 · '+r.phones.map(p=>p.label+' '+p.value).join('，');
- return r.w+' · '+info;
+ return (r.oralRetry?'口语复测 · ':'')+r.w+' · '+info;
 }
 function oralHistory(){
  const all=state.speakingLog||[],panel=$('oralLog');panel.replaceChildren();
@@ -740,10 +747,10 @@ function oralStart(){
  if(round||oral||$('practice').hidden)return;
  if($('silent').checked&&!confirm('自习室模式免开口。要单独开始口语测验吗？不会更改自习室设置，也不会自动开启麦克风。'))return;
  closeStarter();
- const pool=mix(known().filter(x=>!x.extra));
- if(!pool.length){$('oralHint').textContent='先在学习卡标记至少一个已学的课内词，再开始口语测验。';return}
+ const pool=mix(known());
+ if(!pool.length){$('oralHint').textContent='先在学习卡标记至少一个已学词，再开始口语测验。';return}
  const last=x=>state.speakingLog?.find(r=>r.w===x.w)?.ts||0;
- pool.sort((a,b)=>Number(oralReview(b.w))-Number(oralReview(a.w))||last(a)-last(b));
+ pool.sort((a,b)=>speechPriority(a.w)-speechPriority(b.w)||last(a)-last(b));
  oral={queue:pool.slice(0,5),index:0,rows:[]};oralDraw();
 }
 function oralDraw(){
@@ -752,16 +759,22 @@ function oralDraw(){
  if(!x){
   const done=oral.rows;oral=null;stats();
   add('h2','口语跟读完成');
-  const recognized=done.filter(r=>r.kind==='recognition');
-  add('p','识别一致 '+recognized.filter(r=>r.match).length+' 次 · 不一致 '+recognized.filter(r=>!r.match).length+' 次 · 跳过 '+done.filter(r=>r.kind==='skip').length+' 次');
+  for(const retry of [false,true]){
+   const group=done.filter(r=>!!r.oralRetry===retry);
+   if(!group.length)continue;
+   const tests=group.filter(r=>r.kind==='recognition');
+   add('p',(retry?'复测':'首答')+' · 识别一致 '+tests.filter(r=>r.match).length+' / '+tests.length+' · 跳过 '+group.filter(r=>r.kind==='skip').length+' 次');
+  }
   add('pre',done.map(spokenLine).join('\n'));
   button('返回学习',study);return;
  }
- speakingQuestion(x,'口语跟读 · '+(oral.index+1)+' / '+oral.queue.length,r=>{
+ const retry=oral.rows.some(a=>a.w===x.w);
+ speakingQuestion(x,(retry?'口语复测':'口语跟读')+' · '+(oral.index+1)+' / '+oral.queue.length,r=>{
+  if(!retry&&needsSpeechRetry(r))oral.queue.push(x);
   oral.rows.push(r);oral.index++;save();oralDraw();
- });
+ },retry);
 }
-function speakingQuestion(x,title,advance){
+function speakingQuestion(x,title,advance,retry=false){
  add('div',title,'question-tags');
  add('div',x.w,'sound-text');add('div',x.zh,'translation');
  const row=add('div','','row-controls'),note=add('p','','tiny');
@@ -770,12 +783,14 @@ function speakingQuestion(x,title,advance){
  button(human[x.w]?'▶ 真人美音':'▶ 合成示范',()=>play(source,note),row,'rand-btn');
  button('▶ 0.7×',()=>play(source,note,null,.7),row);
  }else add('p','自添词暂无站内示范，可直接录音或跳过。','tiny');
+ if(retry)phonicsHelp(x,stage);
  let attempt=null;
  const result=add('p','','tiny');result.setAttribute('role','status');
  pronunciation(x,r=>{
   attempt=r;
   if(!r){submit.disabled=true;result.textContent='';return}
   result.textContent=spokenLine(r)+(r.focus?.length?'。可再听 '+r.focus.join('、'):'');
+  if(!retry&&needsSpeechRetry(r))result.textContent+='。保存后，本轮会再练一次。';
   submit.disabled=false;
  });
  const submit=button('保存本次结果并继续',()=>next(attempt),stage,'rand-btn wide');submit.disabled=true;
@@ -783,7 +798,7 @@ function speakingQuestion(x,title,advance){
  button(round?'暂停测验，返回学习':'结束跟读，返回学习',study);
  function next(data){
   if(!data||!submit.isConnected||(!oral&&!round)||$('practice').hidden)return;
-  const r={...data,id:crypto.randomUUID(),day:dayAt(),ts:Date.now(),w:x.w};
+  const r={...data,...(retry?{oralRetry:true}:{}),id:crypto.randomUUID(),day:dayAt(),ts:Date.now(),w:x.w};
   state.speakingLog=[r,...(state.speakingLog||[])].slice(0,300);
   advance(r);
  }
@@ -931,6 +946,18 @@ function amplifySpeech(samples,rate,limit){
  }
  return gain;
 }
+function phonicsHelp(x,parent){
+ const parts=sounds[x.w];
+ if(!parts||parts[5]===1)return;
+ const [letter,sound,chunk,blend,,count]=parts;
+ const box=add('div','','sound-box',parent);
+ add('strong','分段听，再读完整词','',box);
+ add('p','拼读示范为合成音。只检查整词，不给单个音打分。','tiny',box);
+ const row=add('div','','row-controls',box),note=add('div','','tiny',box);
+ button('▶ '+letter,()=>play(sound,note),row);
+ if(count===3)button('▶ '+chunk,()=>play(blend,note),row);
+ button('▶ 合音',()=>play(x.w+'blend',note),row);
+}
 function pronunciation(x,report){
  let clip=null,generation=0;
 
@@ -992,6 +1019,8 @@ function pronunciation(x,report){
   const normalize=t=>t.toLowerCase().replace(/[’]/g,"'").replace(/[.,!?…;:，。！？“”"—-]+/g,' ').replace(/\s+/g,' ').trim();
   const goal=normalize(target);
   const raw=normalize(heard);
+  // Ignore common unrelated phrases produced by transcription of very short input.
+  if(raw!==goal&&/^(thank god|thank you|thanks for watching|thank you for watching|thanks|you have a good day)$/.test(raw))return 'uncertain';
   const word=raw.replace(/^(?:(?:um+|uh+|erm+) )+/,'').replace(/(?: (?:um+|uh+|erm+))+$/,'');
   const variants={
    head:['hed'],bread:['bred'],eye:['i','aye'],knee:['nee','nii'],nose:['knows','noz',"no's"],
@@ -1039,12 +1068,13 @@ function pronunciation(x,report){
      (goal==='tooth'&&['chews','cheers',"2's"].includes(clean)))return 'uncertain';
   return 'different';
  }
- function feedback(text){
+ function feedback(text,conflict=false){
   const heard=(text||'').trim(),word=spokenText(heard);
   verdict.replaceChildren();
-  const decision=understandable(x.w,heard);
+  const decision=conflict?'uncertain':understandable(x.w,heard);
   if(decision==='empty'){
-   verdict.textContent='没听清，未计分。请靠近麦克风，只读一次 '+x.w+'。';return;
+   verdict.textContent='没听清，未计分。请靠近麦克风，只读一次 '+x.w+'。';
+   phonicsHelp(x,verdict);return;
   }
   const basic=decision==='basic';
   const match=basic||decision==='exact'||decision==='pass';
@@ -1064,6 +1094,8 @@ function pronunciation(x,report){
    button('▶ '+x.w+' 慢听',()=>play(x.w,status,null,.7),compare);
    if(Object.hasOwn(human,word))button('▶ '+word+' 慢听',()=>play(word,status,null,.7),compare);
   }
+  if(!match||basic)phonicsHelp(x,verdict);
+  if(uncertain)add('p','这次不记错。可点「重新录音」，只读一个完整词。','tiny',verdict);
   add('p','仅语音识别，未评音素准确度。'+(uncertain?'可重新录音或跳过。':report?'点保存才记入口语成绩。':'本次练习不计分。'),'tiny',verdict);
  }
  async function identify(){
@@ -1122,22 +1154,36 @@ function pronunciation(x,report){
    // Do not send a target prompt or change the saved clip or its playback speed.
    const checkTooth=x.w==='tooth'&&['cheers','chews','two','too','2',"2's"].includes(initial);
    const checkNose=x.w==='nose'&&['noz',"no's",'knows','noes','no'].includes(initial);
-   if(checkTooth||checkNose){
-    const speeds=checkTooth?[.9,.8,.92]:[.9,.95];
+   const decision=understandable(x.w,firstText||'');
+   const unclear=['empty','uncertain','different'].includes(decision);
+   let conflict=false;
+   if(checkTooth||checkNose||unclear){
+    // Use independent transcriptions of the same signal. No target text is passed to the model.
+    const speeds=checkTooth?[.9,.8,.92]:checkNose?[.9,.95]:[.9,1];
+    const readings=[initial];
     for(const speed of speeds){
      const length=Math.floor(segment.length/speed);
-     const slower=new Float32Array(length+9600);
-     for(let i=0;i<length;i++)slower[i+3200]=segment[Math.floor(i*speed)];
+     const repeat=speed===1&&length<=48000;
+     const copy=new Float32Array(repeat?length*2+14400:length+9600);
+     for(let i=0;i<length;i++)copy[i+3200]=segment[Math.floor(i*speed)];
+     if(repeat)copy.set(segment,length+8000);
      try{
-      const second=await recognizeClip(slower,()=>notify('正在放慢复核这段录音…'));
+      const second=await recognizeClip(copy,()=>notify('正在复核短词录音…'));
       if(!current())return;
-      if(spokenText(second||'')===x.w){text=second;break}
+      const key=spokenText(second||'');
+      const result=understandable(x.w,second||'');
+      if(result==='exact'||result==='pass'){text=second;break}
+      if(result==='basic'&&readings.includes(key)){text=second;break}
+      readings.push(key);
      }catch{break}
+    }
+    if(text===firstText&&decision==='different'){
+     conflict=readings.filter(v=>v===initial).length<2;
     }
    }
    if(!current())return;
-   feedback(text);
-   if(text!==firstText)add('div','首次听到「'+firstText.trim()+'」，放慢复核后听到「'+text.trim()+'」。','tiny',verdict);
+   feedback(text,conflict);
+   if(text!==firstText)add('div','首次转写「'+(firstText?.trim()||'未听清')+'」，复核后听到「'+text.trim()+'」。','tiny',verdict);
   }catch{
    if(cancelCheck===cancel){
     const reason=!decoded?'无法读取录音，请重新录制。':phase.includes('正在本机识别')?'本机识别中断，请关闭其他标签页后重试。':'识别模型未能加载，请连接稳定的 Wi-Fi 后再点一次。';
@@ -1334,7 +1380,7 @@ function pronunciation(x,report){
 function teach(x){
  if(x.extra){
   add('div',x.w,'sound-text');add('div',x.zh,'translation');
-  add('p','自添词 · 可练词义和拼写。暂无站内录音，外部示范以查询结果为准。','tiny');
+  add('p','自添词 · 可练词义、拼写和口语。暂无站内录音，外部示范以查询结果为准。','tiny');
   voices(x);pronunciation(x);return;
  }
  const [l,a,m,b,p,n]=sounds[x.w];
@@ -1511,7 +1557,7 @@ function daily(){
   add('div','拼读提醒 · '+r.note,'tiny',panel);
 }
 function recap(parent){
- const speaking=known().filter(x=>oralReview(x.w));
+ const speaking=known().filter(x=>speechPriority(x.w)<2);
  if(speaking.length)add('p','下次口语优先练 · '+speaking.map(x=>x.w).join('、'),'tiny',parent);
  const errors=known().filter(needs),today=known().filter(x=>state.dates[x.w]===dayAt()&&!needs(x));
  const box=add('div','','sound-box',parent);
@@ -1706,7 +1752,7 @@ function stats(){
  picks.onchange=()=>{$('targetStart').disabled=!picks.querySelector(':checked')};
  picks.onchange();
  $('targetStart').textContent=draft?'继续定向小测':'开始定向小测';
- $('oralHint').textContent=oral?'可随时跳过，识别一致不代表发音标准。':$('silent').checked?'自习室免开口。口语测验可单独开启，不改变自习室设置。':'普通模式每 5 个不同词随机加 1 道口语，不足 5 个也抽 1 道。可跳过，成绩单独记录。';
+ $('oralHint').textContent=oral?'可随时跳过，识别一致不代表发音标准。':$('silent').checked?'自习室免开口。口语测验可单独开启，不改变自习室设置。':'普通模式每 5 个不同词随机加 1 道口语，不足 5 个也抽 1 道。口语错词优先，保存不一致的结果后本轮复测一次。可跳过，单独计分。';
  $('quiz').disabled=!!round||!!oral;
  const random=state.active;
  const quiet=random?.silent??$('silent').checked;
@@ -1745,6 +1791,7 @@ function plan(prefix=[],silent=$('silent').checked){
  const groups=batches().map(([id])=>id);
  const previous=new Set(groups.slice(1,3));
  const latest=groups[0];
+ const oralDue=new Set(silent?[]:pool.filter(x=>speechPriority(x.w)<2).map(x=>x.w));
  const lastSeen=new Map(pool.map(x=>[x.w,Math.max(...modes.map(m=>state.skills[x.w+'|'+m]?.last||0))]));
 
  function rank(q){
@@ -1754,7 +1801,7 @@ function plan(prefix=[],silent=$('silent').checked){
   const id=state.groups[q.x.w],age=lastSeen.get(q.x.w);
   const covered=queue.some(v=>state.groups[v.x.w]===id);
   const newCount=queue.filter(v=>state.groups[v.x.w]===latest).length;
-  const priority=id===latest&&!age&&newCount<5?0:
+  const priority=oralDue.has(q.x.w)?-1:id===latest&&!age&&newCount<5?0:
     previous.has(id)&&!covered?1:
     s?.review?2:!age?3:due.has(q.x.w)?4:5;
   return [count,priority,age,last,queue.filter(v=>v.m===q.m).length];
@@ -1826,20 +1873,26 @@ function beginRound(r){
   const available=pool.filter(w=>state.learned.includes(w)&&!used.has(w));
   const kept=(r.speechPlan||[]).filter(w=>available.includes(w));
   const count=Math.max(0,Math.ceil(pool.length/5)-used.size);
+  const prefer=list=>mix(list).sort((a,b)=>speechPriority(a)-speechPriority(b));
   if(!r.full&&!kept.length&&!used.size){
    // Put one prompt early and space the next one out. Never prompt before the word is tested.
-   const early=mix(available.slice(0,Math.min(3,Math.max(1,available.length-1))))[0];
-   const late=mix(available.slice(4,7))[0];
+   const early=prefer(available.filter(w=>speechPriority(w)<2))[0]||prefer(available.slice(0,Math.min(3,Math.max(1,available.length-1))))[0];
+   const other=available.filter(w=>w!==early);
+   const late=prefer(other.filter(w=>speechPriority(w)<2))[0]||prefer(available.slice(4,7))[0];
    r.speechPlan=[early,late].filter(Boolean).slice(0,count);
-  }else r.speechPlan=[...kept,...mix(available.filter(w=>!kept.includes(w)))].slice(0,count);
+  }else r.speechPlan=[...kept,...prefer(available.filter(w=>!kept.includes(w)))].slice(0,count);
  }
  save();draw();stage.scrollIntoView({block:'start'});
 }
 function nextSpeech(r){
- if(r.silent||!r.speechPlan?.length)return;
+ if(r.silent||!r.speechPlan)return;
  // Ask after the written question so that the prompt cannot give away its answer.
  const w=r.rows.find(a=>!a.retry&&r.speechPlan.includes(a.w)&&state.learned.includes(a.w))?.w;
- return w&&words.find(x=>x.w===w);
+ if(w)return words.find(x=>x.w===w);
+ if(r.rows.length!==r.queue.length)return;
+ const attempted=new Set((r.spoken||[]).filter(a=>a.oralRetry).map(a=>a.w));
+ const retry=r.spoken?.find(a=>!a.oralRetry&&needsSpeechRetry(a)&&!attempted.has(a.w)&&state.learned.includes(a.w));
+ return retry&&words.find(x=>x.w===retry.w);
 }
 $('fullQuiz').onclick=()=>{
  if(round||oral||$('practice').hidden||!known().length)return;
@@ -1880,13 +1933,14 @@ function draw(){
  const prompt=nextSpeech(round);
  if(prompt){
   const current=round;
-  return speakingQuestion(prompt,'随机口语 · 另计成绩 · 已答 '+round.rows.length+' / '+round.queue.length+' 题',r=>{
+  const retry=current.spoken?.some(a=>a.w===prompt.w)||false;
+  return speakingQuestion(prompt,(retry?'口语复测':'随机口语')+' · 另计成绩 · 已答 '+round.rows.length+' / '+round.queue.length+' 题',r=>{
    current.speechPlan=current.speechPlan.filter(w=>w!==r.w);
    (current.spoken??=[]).push({...r,after:current.rows.length});
    const done=current.rows.length===current.queue.length&&!nextSpeech(current);
    if(done)archive(current);
    save();if(done)finish(state.reports[0]);else draw();
-  });
+  },retry);
  }
  const q=round.queue[round.rows.length],{x,m}=q;
  add('div',(round.selection?'定向小测 · ':round.full?'全部已学词 · ':'')+'第 '+(round.rows.length+1)+' / '+round.queue.length+' 题 · '+labels[m]+(q.retry?' · 再试一次':state.skills[q.id]?.review?' · 复习':''),'question-tags');
@@ -1966,8 +2020,10 @@ function summary(r){
 }
 function reportView(r,parent){
  const speech=r.spoken||[];
- const checked=speech.filter(a=>a.kind==='recognition');
+ const checked=speech.filter(a=>a.kind==='recognition'&&!a.oralRetry);
+ const retested=speech.filter(a=>a.kind==='recognition'&&a.oralRetry);
  const oralLines=speech.length?['随机口语（单独统计） · 共 '+speech.length+' 题'+(checked.length?' · 识别通过 '+checked.filter(a=>a.match).length+' / '+checked.length:'')+' · 跳过 '+speech.filter(a=>a.kind==='skip').length,
+  ...(retested.length?['口语复测通过 '+retested.filter(a=>a.match).length+' / '+retested.length]:[]),
   ...speech.map(a=>'第 '+a.after+' 题后 · '+spokenLine(a))]:[];
  const report=['English Lab · 第一课',summary(r),...oralLines,...(r.full?fullScores(r).detail:[]),...r.rows.map((a,i)=>
   (i+1)+'. ['+(r.full?(a.retry?'纠错 · ':'首答 · '):'')+labels[a.m]+'] '+a.w+' · 回答「'+(a.raw??'跳过')+'」 · 答案 '+a.target+' · '+(a.ok===null?'未评分':a.ok?'正确':'错误')+'\n'+a.explanation)].join('\n');
